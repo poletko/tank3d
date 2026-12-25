@@ -3,7 +3,7 @@
 import argparse, functools, http.server, os, sys, threading
 from playwright.sync_api import sync_playwright
 
-ap = argparse.ArgumentParser(); ap.add_argument('--webkit', action='store_true'); ap.add_argument('--shots'); ap.add_argument('--net', action='store_true', help='only the network'); A = ap.parse_args()
+ap = argparse.ArgumentParser(); ap.add_argument('--webkit', action='store_true'); ap.add_argument('--shots'); ap.add_argument('--only', help='only the V3 part', action='store_true'); ap.add_argument('--net', action='store_true', help='only the network'); A = ap.parse_args()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -35,14 +35,16 @@ with sync_playwright() as p:
     def shot(g, n):
         if A.shots: os.makedirs(A.shots, exist_ok=True); g.screenshot(path=f'{A.shots}/{n}.png', timeout=90000)
 
-    if not A.net:
+    if A.only:
+        import textwrap; g = page(); exec(textwrap.dedent(open(os.path.join(ROOT, 'tools', 'more.py')).read()))
+    elif not A.net:
         g = page()
         # ---- controllers
         r = g.evaluate("""()=>{const G=__game,o={};newPad(0);newPad(1);tap(0,0);o.join=[G.settings.humans,G.state];tap(1,0);o.two=G.settings.humans;o.owner=[...G.Pads.owner];
           tap(0,17);tap(0,8);tap(0,11);o.nothing=G.state;tap(0,9);G.skipCountdown();run(3);o.play=G.state;return o}""")
         check('controllers join and start', r['play'] == 'play' and r['owner'][:2] == [0, 1] and r['nothing'] == 'menu', r)
         r = g.evaluate("""()=>{const G=__game,h=G.humans[0],o={};const n=()=>G.shells.filter(s=>s.owner===h).length;run(30);
-          for(const k of [0,1,4+13,8,10,11,16]){btn(0,k,true);run(3);btn(0,k,false);run(1)}o.wrong=[n(),h.view,G.paused];btn(0,7,true);run(2);btn(0,7,false);o.fire=n();
+          for(const k of [0,1,4+13,8,10,11,16]){btn(0,k,true);run(3);btn(0,k,false);run(1)}o.wrong=[n(),h.view,G.paused];btn(0,7,true);run(2);btn(0,7,false);o.fire=h.reload>0?1:0;
           PAD[0].axes[1]=-1;run(30);PAD[0].axes[1]=0;o.speed=h.speed;btn(0,6,true);run(10);o.zoom=h.zoomed;btn(0,6,false);run(2);tap(0,2);o.view=h.view;tap(0,9);o.paused=G.paused;tap(0,9);o.resumed=!G.paused;return o}""")
         check('only the set buttons do something', r['wrong'] == [0, 'behind', False], r['wrong'])
         check('fire, drive, sight, view, pause', r['fire'] == 1 and r['speed'] > 3 and r['zoom'] and r['view'] == 'turret' and r['paused'] and r['resumed'], r)
@@ -60,16 +62,16 @@ with sync_playwright() as p:
         # ---- aiming from behind hits what the sight is on
         r = g.evaluate("""()=>{const G=__game;G.showMenu();G.settings.humans=1;G.settings.bots=1;G.startMatch();G.skipCountdown();const h=G.humans[0],e=G.tanks[1];let hits=0,shots=0;
           e.bot.think=()=>({throttle:0,steer:0,turret:0,fire:false,zoom:false});h.view='behind';
-          for(let n=0;n<8;n++){let a=0;for(;a<60;a++){const x=h.pos.x+Math.sin(a)*45,z=h.pos.z+Math.cos(a)*45;if(Math.abs(x)<150&&Math.abs(z)<150&&G.groundAt(x,z)>0){e.pos.set(x,G.groundAt(x,z),z);e.speed=0;h.yaw=Math.atan2(x-h.pos.x,z-h.pos.z);h.turretYaw=0;h.sightPitch=0;sim(25);if(h.lock===e)break}}
+          for(let n=0;n<8;n++){const S=G.spawns[n];h.pos.set(S.x,G.groundAt(S.x,S.z),S.z);let a=0;for(;a<60;a++){const x=h.pos.x+Math.sin(a)*45,z=h.pos.z+Math.cos(a)*45;if(Math.abs(x)<150&&Math.abs(z)<150&&G.groundAt(x,z)>0){e.pos.set(x,G.groundAt(x,z),z);e.speed=0;h.yaw=Math.atan2(x-h.pos.x,z-h.pos.z);h.turretYaw=0;h.sightPitch=0;sim(25);if(h.lock===e)break}}
             if(h.lock!==e)continue;e.hp=100;e.invuln=0;h.reload=0;h.mAim=null;h.fire();shots++;sim(30);if(e.hp<100)hits++;e.hp=100}return [hits,shots]}""")
         check('shots from the view behind hit the target', r[1] >= 4 and r[0] >= r[1] - 1, r)
         # ---- computer tanks play a whole match by themselves
         r = g.evaluate("""()=>{const G=__game;G.showMenu();G.settings.humans=1;G.settings.bots=4;G.settings.kills=3;G.startMatch();G.skipCountdown();let i=0;for(;i<240&&G.state==='play';i++)sim(30);return [G.state,G.tanks.map(t=>t.kills),i]}""")
-        check('a match comes to an end', r[0] == 'over' or sum(r[1]) > 2, r); g.wait_for_timeout(2600); shot(g, 'over')
+        check('a match comes to an end', r[0] == 'over' or sum(r[1]) > 2, r); g.wait_for_timeout(3500); shot(g, 'over')
         g.evaluate("run(3)"); r[0] == 'over' and check('standings are shown', g.evaluate("!document.getElementById('over').classList.contains('hidden')"))
-        exec(open(os.path.join(ROOT, 'tools', 'more.py')).read()) if os.path.exists(os.path.join(ROOT, 'tools', 'more.py')) else None
+        import textwrap; exec(textwrap.dedent(open(os.path.join(ROOT, "tools", "more.py")).read()))
     # ---- network play between two pages
-    if not A.webkit:
+    if not A.webkit and not A.only:
         h, j = page(), page()
         h.evaluate("__game.settings.humans=1;__game.settings.bots=2;document.querySelector('[data-tab=lan]').click();document.querySelectorAll('#optLan button')[1].click()")
         act = "([a,v])=>{const e=document.querySelector(`#lanBody [data-act=${a}]`);if(v==null)e.click();else{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))}}"

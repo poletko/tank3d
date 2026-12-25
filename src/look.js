@@ -286,7 +286,7 @@ const KINDS = {};
 export function treeKind(kind, aniso, low) {
   const key = kind + (low ? 'l' : ''); if (KINDS[key]) return KINDS[key];
   const n = low ? 60 : 130, k = {
-    spruce: () => [trunk(.36, .06, 8.2, 0, 0, 1), spruceCrown(4, low)],
+    spruce: () => [trunk(.36, .05, 7.5, 0, 0, 1), spruceCrown(4, low)],
     oak: () => [trunk(.42, .2, 4.6, .18, 5, 2), ballCrown([[0, 5.1, 0, 2.1], [1.35, 4.4, .5, 1.45], [-1.25, 4.6, .7, 1.5], [.2, 4.5, -1.4, 1.45], [.1, 6.5, .1, 1.4]], n, 1.75, 5)],
     birch: () => [trunk(.24, .08, 7, .3, 5, 3), ballCrown([[.2, 4.3, 0, 1.35], [.3, 5.7, .2, 1.3], [.25, 7, 0, 1], [-.5, 4.9, .5, .95], [.8, 5, -.5, .95]], n, 1.35, 8)],
     bush: () => [null, ballCrown([[0, .5, 0, .8], [.75, .35, .2, .55], [-.6, .4, -.35, .6]], low ? 16 : 34, 1.05, 9)],

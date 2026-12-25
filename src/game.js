@@ -1988,7 +1988,7 @@ function startMatch() {
   const remotes = NET.host ? NET.openPeers() : [];
   fixCounts();
   let slot = 0;
-  for (let i = 0; i < settings.humans; i++) { const t = new Tank(slot++, false); t.input = settings.inputs[i]; t.padIndex = i; t.view = settings.view; tanks.push(t); }
+  for (let i = 0; i < settings.humans; i++) { const t = new Tank(slot++, false); t.input = settings.inputs[i]; t.padIndex = i; t.view = settings.view; t.behind = t.view === 'behind' ? 1 : 0; tanks.push(t); }
   for (const p of remotes) { const t = new Tank(slot++, false); t.remote = p; p.tank = t; p.input = null; p.fireLatch = false; tanks.push(t); }
   const bots = Math.max(tanks.length < 2 ? 1 : 0, Math.min(settings.bots, MAX_TANKS - slot));
   for (let i = 0; i < bots; i++) tanks.push(new Tank(slot++, true));
@@ -2250,7 +2250,7 @@ function clientStart(m) {
   matchKills = m.kills;
   tanks = m.roster.map(([slot, bot]) => { const t = new Tank(slot, !!bot); t.ghost = true; return t; });
   const me = NET.me = tanks.find(t => t.slot === m.you) || tanks[0];
-  me.padIndex = 0; me.input = settings.inputs[0]; me.view = settings.view;
+  me.padIndex = 0; me.input = settings.inputs[0]; me.view = settings.view; me.behind = me.view === 'behind' ? 1 : 0;
   humans = [me]; layoutViews();
   me.engine = Sfx.engine(0);
   NET.snaps = []; NET.clock = null; NET.cm = true;
