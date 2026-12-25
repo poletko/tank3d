@@ -20,7 +20,7 @@ window.newPad=(i,id)=>{PAD[i]={id:id||'DUALSHOCK 4 Wireless Controller',index:i,
 window.btn=(i,b,on)=>{PAD[i].buttons[b]={pressed:on,value:on?1:0}};
 window.tap=(i,b)=>{btn(i,b,true);run(2);btn(i,b,false);run(2)};
 """
-NETSET = "Object.assign(__game.settings,{mode:'waves',map:'winter',size:'large'})"
+NETSET = "Object.assign(__game.settings,{mode:'waves',map:'winter',size:'huge'})"
 def netmore(h, j):      # V3: waves over the network
     for i in range(60): h.evaluate("sim(6)"); j.evaluate("sim(2)"); h.wait_for_timeout(15)
     a, c = [q.evaluate("[__game.mode,__game.W.n,__game.W.left,__game.tanks.filter(t=>!t.out).length,__game.tanks.map(t=>t.kind).join(),__game.H.length]") for q in (h, j)]
@@ -71,7 +71,7 @@ with sync_playwright() as p:
         # ---- the player chooses the keys
         r = g.evaluate("""()=>{const G=__game,o={};G.showMenu();run(1);const q=s=>document.querySelector(s),k=(t,code,key)=>{const e=new KeyboardEvent(t,{code,key,bubbles:true,cancelable:true});document.body.dispatchEvent(e);return e.defaultPrevented},set=(a,c,key)=>{q(`[data-key=${a}]`).click();const s=q(`[data-key=${a}]`).textContent;k('keydown',c,key);k('keyup',c,key);return s};
           q('[data-tab=keys]').click();o.wait=set('up','KeyY','z');o.up=[G.KEYSETS.kb1.up,q('[data-key=up]').textContent];set('fire','KeyQ','q');o.fire=G.KEYSETS.kb1.fire;o.tl=[G.KEYSETS.kb1.tl,document.querySelector('.keylist').nextElementSibling.textContent];
-          set('center','Enter','Enter');o.menu=G.state;set('zoom','F5','F5');o.f5=G.keyMap.waiting;k('keydown','Escape');o.zoom=G.KEYSETS.kb1.zoom;o.saved=JSON.parse(localStorage['ironclad.keys']).map.kb1.up;o.mouse=G.KEYSETS.kbm.up;
+          set('center','Enter','Enter');o.menu=G.state;set('zoom','F5','F5');o.f5=G.keyMap.waiting;k('keydown','Escape');o.zoom=G.KEYSETS.kb1.zoom;o.saved=JSON.parse(localStorage['ironclad.v4.keys']).map.kb1.up;o.mouse=G.KEYSETS.kbm.up;
           G.settings.humans=1;G.settings.inputs[0]='kb1';G.startMatch();G.skipCountdown();run(40);const h=G.humans[0];h.pos.set(G.spawns[0].x,0,G.spawns[0].z);k('keydown','KeyW','w');sim(20);o.old=h.speed;k('keyup','KeyW');k('keydown','KeyY','z');sim(20);o.now=h.speed;k('keyup','KeyY');k('keydown','KeyQ','q');run(2);k('keyup','KeyQ');o.shot=h.reload>0;h.turretYaw=1;k('keydown','Enter');run(2);o.center=G.readInput(h).center;k('keyup','Enter');G.showMenu();return o}"""); shot(g, 'keys')
         check('new keys', r['wait'].startswith('press') and r['up'] == [['KeyY'], 'Z'] and r['fire'] == ['KeyQ'] and r['tl'][0] == [] and 'Turret left' in r['tl'][1] and r['menu'] == 'menu' and r['f5'] == 'zoom' and r['zoom'] == ['ShiftLeft', 'KeyC'] and r['saved'] == ['KeyY'] and r['mouse'] == ['KeyW'] and abs(r['old']) < .5 and r['now'] > 2 and r['shot'] and r['center'], r)
         r = g.evaluate("""()=>{const G=__game,o=[],k=c=>{dispatchEvent(new KeyboardEvent('keydown',{code:c}));dispatchEvent(new KeyboardEvent('keyup',{code:c}));o.push(G.state+(G.paused?' paused':''))};document.activeElement.blur();G.startMatch();G.skipCountdown();run(2);
@@ -104,7 +104,7 @@ with sync_playwright() as p:
         a, c = h.evaluate("__game.tanks.map(t=>[t.slot,+t.pos.x.toFixed(1),+t.pos.z.toFixed(1),t.speed])"), j.evaluate("__game.tanks.map(t=>[t.slot,+t.pos.x.toFixed(1),+t.pos.z.toFixed(1),t.speed])")
         far = max(abs(x[1] - y[1]) + abs(x[2] - y[2]) for x, y in zip(a, c))
         check('network: guest drives, both see the same', len(a) == len(c) and far < 4 and a[1][3] > 3, [far, a[1]])
-        r = [q.evaluate("[__game.trees.length,__game.trees.slice(-1)[0].x,__game.trees.slice(-1)[0].kind,__game.spawns[3].x]") for q in (h, j)]; check('network: same world', r[0] == r[1], r[0]); shot(j, 'guest')
+        ids = h.evaluate("__game.trees.filter((_,i)=>i%97===0).map(t=>t.id)"); r = [q.evaluate("ids=>{const G=__game;let s=0;for(let i=0;i<G.H.length;i+=61)s+=G.H[i];return [s.toFixed(3),G.spawns.length,G.roads.length,G.decks.length,G.pickups,ids.length,ids.map(i=>{const t=G.treeOf(i);return t&&[t.kind,t.x.toFixed(2),t.z.toFixed(2)]}).join()]}", ids) for q in (h, j)]; check('network: same world', r[0] == r[1] and r[0][5] > 5, [q[:6] for q in r]); shot(j, 'guest')
         if 'netmore' in globals(): netmore(h, j)
     check('no errors', not errors, errors[:4]); b.close()
 print('FAILED: ' + ', '.join(fails) if fails else 'ALL GOOD'); sys.exit(bool(fails))

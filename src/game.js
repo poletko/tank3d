@@ -109,6 +109,12 @@ sunLight.shadow.bias = -0.0004;
 sunLight.shadow.normalBias = 0.08;
 scene.add(sunLight, sunLight.target, hemiLight);
 const disposeMesh = m => { m.geometry.dispose(); m.material.dispose(); };
+// V4: at night every view has the search lights of its own tank and of the two nearest ones
+const beams = Array.from({ length: LOWQ ? 2 : 3 }, () => new THREE.SpotLight(0xffeccb, 0, 190, .5, .6, 1.05));
+function aimBeams(cam) {
+  if (!TH.night) return; const own = cam.userData.tank, l = tanks.filter(t => t.alive && !t.out).sort((a, b) => (b === own) - (a === own) || a.pos.distanceTo(cam.position) - b.pos.distanceTo(cam.position));
+  beams.forEach((b, i) => { const t = l[i]; b.intensity = t && t.pos.distanceTo(cam.position) < 420 ? 330 : 0; if (!b.intensity) return; const a = t.yaw + t.turretYaw, s = Math.sin(a), c = Math.cos(a); b.position.set(t.pos.x + s * 6, t.pos.y + 3, t.pos.z + c * 6); b.target.position.set(t.pos.x + s * 42, t.pos.y + 1.2 + Math.sin(t.fwdPitch || 0) * 40, t.pos.z + c * 42); b.updateMatrixWorld(); b.target.updateMatrixWorld(); });
+}
 let themeOn = null;
 const setFog = d => { scene.fog.density = d; if (typeof smokeP !== 'undefined') smokeP.mat.uniforms.uFogDensity.value = glowP.mat.uniforms.uFogDensity.value = d; };
 // big maps: the shadow picture covers only the ground in front of the tank that is being drawn, and moves in whole pixels
@@ -124,9 +130,12 @@ function aimSun(cam, zoom) {
   }
   sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 320); sunLight.target.updateMatrixWorld(); sunLight.updateMatrixWorld();
 }
-function applyTheme(name) {
-  if (themeOn === name) return; themeOn = name;
-  TH = LOOK.THEMES[name] || LOOK.THEMES.summer;
+let weatherOn = 'clear';
+function applyTheme(name, weather = 'clear') {
+  if (themeOn === name + weather) return; themeOn = name + weather; weatherOn = weather;
+  TH = LOOK.withWeather(LOOK.THEMES[name] || LOOK.THEMES.summer, name, weather);
+  for (const b of beams) if (TH.night) scene.add(b, b.target); else scene.remove(b, b.target);
+  mapAll = null;
   sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - TH.sun[0]), THREE.MathUtils.degToRad(TH.sun[1]));
   if (skyMesh) { scene.remove(skyMesh); disposeMesh(skyMesh); }
   skyMesh = LOOK.makeSky(TH, sunDir, false); scene.add(skyMesh);
@@ -140,7 +149,7 @@ function applyTheme(name) {
   hemiLight.color.set(TH.hemi[0]); hemiLight.groundColor.set(TH.hemi[1]); hemiLight.intensity = TH.hemi[2];
   scene.fog.color.set(TH.fog); setFog(TH.fogDensity);
   FOG_RGB.splice(0, 3, (TH.fog >> 16 & 255) / 255, (TH.fog >> 8 & 255) / 255, (TH.fog & 255) / 255);
-  if (typeof smokeP !== 'undefined') for (const p of [smokeP, glowP]) { p.mat.uniforms.uFogColor.value.set(...FOG_RGB); }
+  if (typeof smokeP !== 'undefined') for (const p of [smokeP, glowP]) { p.mat.uniforms.uFogColor.value.set(...FOG_RGB); p.mat.uniforms.uLight.value = p === smokeP ? TH.light ?? 1 : 1; }
   groundTex?.forEach(t => t.dispose()); groundTex = LOOK.groundTextures(TH, MAX_ANISO);
   LOOK.U.uSnow.value = TH.snow || 0; wallMat.color.setRGB(...(TH.wall || [1.45, 1.45, 1.45]));
   marks.mat.uniforms.uC.value.set(...(TH.track || [.2, .15, .09, .5]));
@@ -282,7 +291,7 @@ void main(){
   vColor = aColor; vAngle = aAngle; vDepth = d;
 }`;
 const PFRAG = `
-uniform sampler2D uMap; uniform vec3 uFogColor; uniform float uFogDensity;
+uniform sampler2D uMap; uniform vec3 uFogColor; uniform float uFogDensity; uniform float uLight;
 varying vec4 vColor; varying float vAngle; varying float vDepth;
 void main(){
   vec2 p = gl_PointCoord - 0.5; float s = sin(vAngle), c = cos(vAngle);
@@ -292,7 +301,7 @@ void main(){
 #ifdef ADDITIVE
   gl_FragColor = vec4(vColor.rgb * t.rgb * vColor.a * t.a * (1.0 - f), 1.0);
 #else
-  gl_FragColor = vec4(mix(vColor.rgb * t.rgb, uFogColor, f), vColor.a * t.a);
+  gl_FragColor = vec4(mix(vColor.rgb * t.rgb * uLight, uFogColor, f), vColor.a * t.a);
 #endif
 }`;
 class Particles {
@@ -314,7 +323,7 @@ class Particles {
       vertexShader: PVERT, fragmentShader: PFRAG, transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       defines: additive ? { ADDITIVE: 1 } : {},
-      uniforms: { uMap: { value: tex }, uScale: { value: 500 }, uFogColor: { value: new THREE.Vector3(...FOG_RGB) }, uFogDensity: { value: .0024 } },
+      uniforms: { uMap: { value: tex }, uScale: { value: 500 }, uFogColor: { value: new THREE.Vector3(...FOG_RGB) }, uFogDensity: { value: .0024 }, uLight: { value: 1 } },
     });
     this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false;
     this.points.renderOrder = additive ? 3 : 2;
@@ -403,6 +412,13 @@ const Sfx = {
       if (v > best) { best = v; pan = h.viewPan; }
     }
     return [best, pan];
+  },
+  // V4: rain, or the wind of a storm, as long as the match lasts
+  weather(kind) {
+    if (this.wx) { const w = this.wx; this.wx = null; try { w.g.gain.setTargetAtTime(0, this.ctx.currentTime, .3); w.s.stop(this.ctx.currentTime + 1.5); } catch (e) { /* stopped already */ } }
+    const c = this.ctx; if (!c || !kind) return; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; s.loop = true;
+    f.type = kind === 'rain' ? 'highpass' : 'bandpass'; f.frequency.value = kind === 'rain' ? 1900 : 420; f.Q.value = kind === 'rain' ? .4 : .9; g.gain.value = 0; g.gain.setTargetAtTime(kind === 'rain' ? .085 : .2, c.currentTime, 1.2);
+    s.connect(f).connect(g).connect(this.master); s.start(); this.wx = { s, g };
   },
   shot(pos, owner) {
     const [v, pan] = this.spatial(pos, owner);
@@ -561,6 +577,7 @@ function circlePush(o, x, z, rad, out) {
   out.x = dx / d * (m - d); out.z = dz / d * (m - d); return true;
 }
 function lineOfSight(a, b, ignoreTrees = true) {
+  if (smokes.length && inSmoke(a.x, a.y, a.z, b.x, b.y, b.z)) return false;
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, L = Math.hypot(dx, dy, dz), n = Math.ceil(L / 2.5);
   for (let i = 1; i < n; i++) {
     const t = i / n, x = a.x + dx * t, y = a.y + dy * t, z = a.z + dz * t;
@@ -587,9 +604,10 @@ function nearList(list, C = 40) {
 // things to look at are put together by squares of the map; every square is drawn only from "min" to "max" metres
 const byCell = (list, C, at = o => o) => { const m = new Map(), n = Math.ceil(2 * MAP / C); for (const o of list) { const p = at(o), k = Math.floor((p.z + MAP) / C) * n + Math.floor((p.x + MAP) / C); (m.get(k) || m.set(k, []).get(k)).push(o); } return [...m].map(([k, l]) => ({ l, x: -MAP + (k % n + .5) * C, z: -MAP + (Math.floor(k / n) + .5) * C })); };
 const cullAt = (o, x, z, max, min = 0) => { cullables.push({ o, x, z, max, min }); return o; };
-function buildWorld(seed, theme = 'summer', size = 'small') {
+let ruinList = [];
+function buildWorld(seed, theme = 'summer', size = 'small', weather = 'clear') {
   setSize(size); worldSeed = seed;
-  applyTheme(theme); marks.clear(); setFog(TH.fogDensity * SIZES[sizeOn].fog); cullables = []; ground = []; grassDrop(); decks = []; roads = []; villages = []; cells.clear(); cellQ = []; woods = []; treeById.clear(); roadW = null; navDrop();
+  applyTheme(theme, weather); marks.clear(); mapAll = null; clearItems(); clearCapture(); setFog(TH.thick || TH.fogDensity * SIZES[sizeOn].fog); cullables = []; ground = []; sight = Math.min(TH.night ? 250 : 400, 1.15 / scene.fog.density); grassDrop(); decks = []; roads = []; villages = []; cells.clear(); cellQ = []; woods = []; treeById.clear(); roadW = null;
   world.traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.material && o.material.userData.disposable) { o.material.userData.extra?.dispose(); o.material.dispose(); } });
   world.clear();
   for (const d of decals) d.mesh.visible = false;
@@ -639,7 +657,7 @@ function buildWorld(seed, theme = 'summer', size = 'small') {
   grid = [];
   const clearOf = (x, z, list, R) => list.every(p => Math.hypot(p.x - x, p.z - z) > R);
   const ruins = placeRuins(rng, clearOf, spots);
-  ruinNear = nearList(ruins); lampNear = nearList(spots); spawnNear = nearList(spawns);
+  ruinList = ruins; ruinNear = nearList(ruins); lampNear = nearList(spots); spawnNear = nearList(spawns);
   if (!BIG) { placeRocks(rng, clearOf, spots, ruins); placeTrees(rng, clearOf, spots, ruins); } else placeWoods(rng);
   placeBarrels(rng, ruins);
   buildTerrain(ruins);
@@ -907,15 +925,19 @@ function placeTrees(rng, clearOf, spots, ruins) {
   }
 }
 /* ---- V4: big maps. Villages with names, roads between them, bridges over the water */
-const navDrop = () => { };
 const PLACES = ['Oakford', 'Stonewell', 'Millbrook', 'Redhill', 'Ashby', 'Kingsley', 'Harrow', 'Elmstead', 'Foxley', 'Whitcombe', 'Larkfield', 'Denholm', 'Cressing', 'Thornbury', 'Marlow', 'Hatherly', 'Penrose', 'Birchgate', 'Coldwater', 'Ravenscar', 'Holt', 'Eastwick', 'Greyfield', 'Tarn', 'Upwood', 'Linden', 'Saltmere', 'Hollowby', 'Winslow', 'Barrowdale',
   'Crowhurst', 'Dunmore', 'Fernleigh', 'Galston', 'Heathcote', 'Ironbridge', 'Keld', 'Longstow', 'Moorside', 'Netherby', 'Orchard', 'Pinewell', 'Quarry End', 'Rosedale', 'Silverton', 'Tilbrook', 'Underhill', 'Vale', 'Westmarch', 'Yarrow', 'Amberley', 'Brackenridge', 'Clearwell', 'Drayton', 'Edgemoor', 'Farrow'];
 function placeVillages(rng) {
   const want = HUGE ? 54 : MAP > 1000 ? 15 : 5, apart = HUGE ? 700 : MAP > 1000 ? 480 : 300, names = [...PLACES];
+  const wetAt = (x, z) => { let n = 0; for (let a = 0; a < 12; a++) if (groundAt(x + Math.cos(a * .52) * 45, z + Math.sin(a * .52) * 45) < WATER_Y + 1) n++; return n > 3 || groundAt(x, z) < WATER_Y + 1.5 || Math.max(Math.abs(x), Math.abs(z)) > ARENA - 110; };
+  const put = (x, z) => villages.push({ x, z, R: 48 + rng() * 42, name: names.splice(rng() * names.length | 0, 1)[0] });
+  if (HUGE) for (let t = 0; t < 3000 && villages.length < want; t++) {       // three and three, not far from each other
+    const x = (rng() * 2 - 1) * (ARENA - 700), z = (rng() * 2 - 1) * (ARENA - 700), a = rng() * TAU, b = a + 1.5 + rng() * 2.2, d = 400 + rng() * 150, q = [[x, z], [x + Math.cos(a) * d, z + Math.sin(a) * d], [x + Math.cos(b) * d, z + Math.sin(b) * d]];
+    if (q.some(([x, z]) => wetAt(x, z) || villages.some(v => Math.hypot(v.x - x, v.z - z) < (t < 1500 ? 900 : 650)))) continue; for (const p of q) put(...p);
+  }
   for (let t = 0; t < 4000 && villages.length < want; t++) {
     const x = (rng() * 2 - 1) * (ARENA - 110), z = (rng() * 2 - 1) * (ARENA - 110), k = t < 2500 ? 1 : .6; if (villages.some(v => Math.hypot(v.x - x, v.z - z) < apart * k)) continue;
-    let wet = 0; for (let a = 0; a < 12; a++) if (groundAt(x + Math.cos(a * .52) * 45, z + Math.sin(a * .52) * 45) < WATER_Y + 1) wet++; if (wet > 3 || groundAt(x, z) < WATER_Y + 1.5) continue;
-    villages.push({ x, z, R: 48 + rng() * 42, name: names.splice(rng() * names.length | 0, 1)[0] });
+    if (!wetAt(x, z)) put(x, z);
   }
 }
 // cheapest way over a grid; cost(i, k, i2, k2) of one step or Infinity
@@ -1183,15 +1205,17 @@ function cullWorld(cam, zoom) {
     if (c.rough) { c.rough.visible = on && !useFine; const q = COARSE.lods[L > 2 ? 1 : 0]; c.rough.geometry.setDrawRange(q.start, q.count); }
   }
 }
+const PICK_CSS = { repair: '#7dff6a', rapid: '#ffb340', mine: '#ff8d6a', smoke: '#e3eaee', strike: '#7fc4ff' };
 const pickupMats = {
   repair: new THREE.MeshStandardMaterial({ map: crateTex('✚', '#7dff6a'), roughness: .6, emissive: 0x1c5a12, emissiveIntensity: .6 }),
   rapid: new THREE.MeshStandardMaterial({ map: crateTex('⚡', '#ffb340'), roughness: .6, emissive: 0x5a3a10, emissiveIntensity: .6 }),
+  ...Object.fromEntries([['mine', '✹', 0x5a2010], ['smoke', '☁', 0x3a4448], ['strike', '✈', 0x103a5a]].map(([k, s, c]) => [k, new THREE.MeshStandardMaterial({ map: crateTex(s, PICK_CSS[k]), roughness: .6, emissive: c, emissiveIntensity: .6 })])),
 };
 const crateGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
 function placePickups(spots) {
   for (const p of pickups) scene.remove(p.holder);
   pickups = spots.map((s, i) => {
-    const type = i % 2 ? 'rapid' : 'repair';
+    const l = BIG ? ['repair', 'mine', 'rapid', 'repair', 'smoke', 'strike', 'rapid'] : ['repair', 'mine', 'rapid', 'smoke', 'strike'], type = l[i % l.length];
     const m = new THREE.Mesh(crateGeo, pickupMats[type]); m.castShadow = true; const holder = new THREE.Group(); holder.add(m); scene.add(holder); cullAt(holder, s.x, s.z, BIG ? 420 : 1e9);
     return { holder, x: s.x, z: s.z, y: groundAt(s.x, s.z), type, active: true, respawn: 0, mesh: m };
   });
@@ -1353,15 +1377,17 @@ function buildTankModel(colorHex, number = '') {
    ===================================================================== */
 const KINDS = {
   tank:  { hp: 100, size: 1,    speed: 1,    dmg: 1,   load: 1 },
-  scout: { hp: 55,  size: .82,  speed: 1.45, dmg: .6,  load: .8,  name: 'SCOUT' },
+  scout: { hp: 65,  size: .82,  speed: 1.45, dmg: .7,  load: .8,  name: 'SCOUT' },
   heavy: { hp: 190, size: 1.16, speed: .7,   dmg: 1.3, load: 1.25, name: 'HEAVY' },
   boss:  { hp: 480, size: 1.42, speed: .62,  dmg: 1.5, load: 1,   name: 'BOSS' },
 };
 // how computer tanks fight: aiming error, seconds until the first shot, extra pause between shots, turret speed, driving, share of the damage, aiming ahead
+const PLAY_KINDS = ['tank', 'scout', 'heavy'], KIND_TEXT = { tank: 'Normal: 100 armour', scout: 'Scout: fast, 65 armour, weaker gun', heavy: 'Heavy: slow, 190 armour, strong gun' };
+const sendKind = () => { try { NET.conn?.dc?.send(JSON.stringify({ t: 'hi', kind: settings.kinds[0] })); } catch (e) { /* not connected */ } };
 const SKILL = {
-  easy:   { err: .085, react: [1.3, 2.3], pause: 1.6, turn: .5,  drive: .7, dmg: .6, lead: 0,  see: 170, repair: 35 },
-  medium: { err: .035, react: [.3, .8],   pause: 0,   turn: 1,   drive: 1,  dmg: 1,  lead: 0,  see: 260, repair: 50 },
-  hard:   { err: .010, react: [.08, .3],  pause: 0,   turn: 1.4, drive: 1,  dmg: 1,  lead: 1,  see: 330, repair: 70 },
+  easy:   { err: .085, react: [1.3, 2.3], pause: 1.6, turn: .5,  drive: .7, dmg: .6, lead: 0,  see: 170, repair: 35, cover: 0 },
+  medium: { err: .035, react: [.3, .8],   pause: 0,   turn: 1,   drive: 1,  dmg: 1,  lead: 0,  see: 260, repair: 50, cover: .5 },
+  hard:   { err: .010, react: [.08, .3],  pause: 0,   turn: 1.4, drive: 1,  dmg: 1,  lead: 1,  see: 330, repair: 70, cover: .85 },
 };
 const TEAMS = [{ name: 'BLUE TEAM', css: '#62a6ff', colors: [1, 7, 4, 5] }, { name: 'RED TEAM', css: '#ff6a52', colors: [0, 6, 3, 2] }];
 let mode = 'ffa', skill = 'medium';
@@ -1401,7 +1427,7 @@ class Tank {
     this.pos = new THREE.Vector3(); this.quat = new THREE.Quaternion();
     this.yaw = 0; this.speed = 0; this.yawVel = 0; this.turretYaw = 0; this.turretVel = 0; this.sightPitch = 0; this.pitchVel = 0; this.elev = .02; this.elevTarget = .02;
     this.pitch = 0; this.roll = 0; this.rock = 0; this.rockVel = 0; this.bob = 0;
-    this.hp = 100; this.alive = true; this.reload = 0; this.kills = 0; this.deaths = 0; this.invuln = 0; this.rapid = 0;
+    this.hp = 100; this.alive = true; this.reload = 0; this.kills = 0; this.deaths = 0; this.invuln = 0; this.rapid = 0; this.ammo = 0; this.wantAmmo = 0; this.item = null; this.itemPress = false; this.mapMode = 0; this.hitAt = -99;
     this.respawnT = 0; this.killedBy = null; this.lastHitBy = null;
     this.trackL = 0; this.trackR = 0; this.dustT = 0; this.smokeT = 0; this.recoil = 0; this.shake = 0;
     this.cam = new THREE.PerspectiveCamera(60, 1, .15, 9000); this.cam.rotation.order = 'YXZ';
@@ -1415,6 +1441,7 @@ class Tank {
     this.padIndex = null; this.remote = null; this.ghost = false; this.life = 0; this.mAim = null;
   }
   get local() { return this.padIndex !== null; }
+  get vs() { return SHELL_SPEED * (this.ammo ? .84 : 1); }
   get pct() { return this.hp / this.maxHp * 100; }
   setKind(k) { this.kind = KINDS[k] ? k : 'tank'; this.K = KINDS[this.kind]; this.maxHp = this.K.hp; this.root.scale.setScalar(this.K.size); if (this.waveFoe) this.name = this.K.name || 'TANK'; }
   setOut(on) { this.out = on; this.root.visible = !on; if (on) { this.alive = false; this.hp = 0; if (this.deadTurret) { scene.remove(this.deadTurret.obj); this.deadTurret = null; } } }
@@ -1450,7 +1477,7 @@ class Tank {
     const look = sp.look || (BIG && tanks.filter(t => t !== this && foes(t, this) && !t.out).sort((a, b) => a.pos.distanceTo(this.pos) - b.pos.distanceTo(this.pos))[0]?.pos) || { x: 0, z: 0 };
     this.yaw = Math.atan2(look.x - sp.x, look.z - sp.z) + rand(-.3, .3);
     this.speed = this.yawVel = this.turretYaw = this.turretVel = this.sightPitch = this.pitchVel = 0;
-    this.setOut(false); this.hp = this.maxHp; this.alive = true; this.invuln = this.waveFoe ? 1.5 : 3; this.reload = .5; this.rapid = 0;
+    this.setOut(false); this.hp = this.maxHp; this.alive = true; this.invuln = this.waveFoe ? 1.5 : 3; this.reload = .5; this.rapid = 0; if (!this.item && !this.waveFoe) this.item = { k: 'smoke', n: 1 };
     this.resetVisual();
     this.alignToGround(1, true);
     this.life++;
@@ -1533,6 +1560,7 @@ class Tank {
     const wasLoading = this.reload > 0;
     this.reload = Math.max(0, this.reload - dt);
     if (wasLoading && this.reload === 0 && this.local) Sfx.reloadClick(this.viewPan);
+    if (c.ammo != null) this.ammo = c.ammo ? 1 : 0; if (c.item) useItem(this);
     if (c.fire && this.reload === 0 && countdown <= 0) this.fire();
     this.recoil = Math.max(0, this.recoil - dt * 2.2);
     this.zoomed = c.zoom; this.zoom = lerp(this.zoom, c.zoom ? 3.2 : 1, 1 - Math.exp(-dt * 12));
@@ -1612,10 +1640,10 @@ class Tank {
     this.root.updateMatrixWorld(true);
     const p = this.tip.getWorldPosition(new THREE.Vector3());
     const d = _v2.set(0, 0, 1).transformDirection(this.tip.matrixWorld).clone();
-    const vel = d.clone().multiplyScalar(SHELL_SPEED);
+    const vel = d.clone().multiplyScalar(this.vs), he = this.ammo === 1;
     vel.x += Math.sin(this.yaw) * this.speed * .5; vel.z += Math.cos(this.yaw) * this.speed * .5;
-    spawnShell(this, p.clone().addScaledVector(d, .3), vel);
-    netEv(['f', this.slot, r2(p.x), r2(p.y), r2(p.z), r2(vel.x), r2(vel.y), r2(vel.z)]);
+    spawnShell(this, p.clone().addScaledVector(d, .3), vel, he);
+    netEv(['f', this.slot, r2(p.x), r2(p.y), r2(p.z), r2(vel.x), r2(vel.y), r2(vel.z), he ? 1 : 0]);
     fxMuzzle(p, d, this);
     this.recoil = 1; this.rockVel -= 1.0 * Math.cos(this.turretYaw); this.shake = Math.max(this.shake, .5);
     rumbleTank(this, .45, .7, 140);
@@ -1685,7 +1713,7 @@ class Tank {
     for (const t of tanks) {
       if (!foes(this, t) || !t.alive) continue;
       const c = t.center, dx = c.x - camP.x, dz = c.z - camP.z, d = Math.hypot(dx, dz);
-      if (d > 400 || d < 4) continue;
+      if (d > sight || d < 4) continue;
       const a = Math.abs(wrap(Math.atan2(dx, dz) - this.aimYaw)), tol = Math.max(.022, 3.0 / d) + .012;
       const va = Math.abs(Math.atan2(c.y - camP.y, d) - this.aimPitch), vtol = Math.max(.07, 4 / d);
       if (a < tol && a < bestA && (this.isBot || va < vtol) && lineOfSight(camP, c)) { best = t; bestA = a; }
@@ -1706,14 +1734,14 @@ class Tank {
     }
     this.aimPt.set(tx, ty, tz);
     const mp = this.gun.getWorldPosition(_v2);
-    const dx = Math.hypot(tx - mp.x, tz - mp.z), dy = ty - mp.y, v2 = SHELL_SPEED * SHELL_SPEED;
+    const dx = Math.hypot(tx - mp.x, tz - mp.z), dy = ty - mp.y, v2 = this.vs ** 2;
     const disc = v2 * v2 - GRAV * (GRAV * dx * dx + 2 * dy * v2);
     const theta = disc < 0 ? Math.PI / 4 : Math.atan((v2 - Math.sqrt(disc)) / (GRAV * Math.max(dx, 1)));
     this.elevTarget = clamp(theta - this.fwdPitch, -.14, .62);
     this.range = Math.hypot(tx - camP.x, ty - camP.y, tz - camP.z);
     // predicted impact of the gun as currently laid
     if (this.local) {
-      const p = this.tip.getWorldPosition(_v3), v = _v2.set(0, 0, 1).transformDirection(this.tip.matrixWorld).multiplyScalar(SHELL_SPEED);
+      const p = this.tip.getWorldPosition(_v3), v = _v2.set(0, 0, 1).transformDirection(this.tip.matrixWorld).multiplyScalar(this.vs);
       const h = .025; this.impact = null;
       for (let i = 0; i < 260; i++) {
         v.y -= GRAV * h; p.addScaledVector(v, h);
@@ -1739,10 +1767,10 @@ function tankAt(p, ignore) {
 const shellGeo = new THREE.CylinderGeometry(.075, .075, 1.1, 6).rotateX(Math.PI / 2);
 const shellMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, .78, .4).multiplyScalar(3), toneMapped: false });
 const shellPool = [];
-function spawnShell(owner, pos, vel) {
+function spawnShell(owner, pos, vel, he = false) {
   let m = shellPool.pop(); if (!m) { m = new THREE.Mesh(shellGeo, shellMat); m.castShadow = true; }
   scene.add(m);
-  shells.push({ owner, pos, vel, life: 6, mesh: m, trail: 0, age: 0 });
+  shells.push({ owner, pos, vel, life: 6, mesh: m, trail: 0, age: 0, he }); m.scale.setScalar(he ? 1.7 : 1);
 }
 function updateShells(dt) {
   const SUB = 4, h = dt / SUB;
@@ -1788,7 +1816,8 @@ function impact(s, hit) {
       else if (l.z > 2.6 && l.y < 1.5) { mult = .75; tag = 'FRONT ARMOUR'; }
       else if (Math.abs(l.x) > 1.55 && l.y < 1.45) { mult = 1.2; tag = 'SIDE HIT'; }
       else tag = 'TURRET HIT';
-      const dmg = Math.round(34 * mult * rand(.92, 1.08));
+      if (s.he) { mult = mult > 1.3 ? 1.25 : 1; if (tag === 'FRONT ARMOUR') tag = 'HIT'; }      // the explosive one does not care about armour, but does less
+      const dmg = Math.round((s.he ? 24 : 38) * mult * rand(.92, 1.08));
       const dealt = damage(t, dmg, owner, s.pos);
       if (owner && dealt > 0 && !owner.isBot) { hitMarker(owner); tankMsg(owner, { text: `${tag}  −${dealt}`, col: mult > 1.3 ? '#ffb347' : '#ffffff', t: 1.6 }); }
     }
@@ -1799,19 +1828,21 @@ function impact(s, hit) {
     if (o.type === 'barrel') { explodeBarrel(o, owner); return; }
     kind = o.type === 'wall' ? 'brick' : o.type === 'rock' ? 'rock' : 'dirt';
   }
-  impactFx(kind, p, owner);
-  netEv(['i', kind, r2(p.x), r2(p.y), r2(p.z), owner ? owner.slot : -1]);
-  splash(p, 6, 20, owner, directTank);
+  impactFx(kind, p, owner, s.he);
+  netEv(['i', kind, r2(p.x), r2(p.y), r2(p.z), owner ? owner.slot : -1, s.he ? 1 : 0]);
+  if (s.he) splash(p, 10.5, 36, owner, directTank, true); else splash(p, 3.5, 9, owner, directTank);
 }
 // visual + audio side of a shell impact (runs on the host and on LAN clients)
-function impactFx(kind, p, owner) {
+function impactFx(kind, p, owner, he) {
+  if (he && kind !== 'water') { fxExplosion(p.clone(), 1.7, kind === 'tank' ? 'fire' : 'dirt'); Sfx.boom(p, 1.25, owner); }
   if (kind === 'tank') { Sfx.clank(p, owner); fxExplosion(p, .9, 'metal'); }
   else if (kind === 'water') { p.y = WATER_Y; fxSplash(p); Sfx.splash(p); }
   else if (kind === 'ground') { p.y = groundAt(p.x, p.z) + .1; fxExplosion(p, 1, 'dirt'); addScorch(p.x, p.z, rand(3.5, 5.5)); }
   else fxExplosion(p, 1, kind);
   if (kind !== 'water') Sfx.boom(p, .8, owner);
 }
-function splash(p, R, maxDmg, owner, skip) {
+function splash(p, R, maxDmg, owner, skip, strong) {
+  if (strong) for (const m of [...mines]) if (Math.hypot(m.x - p.x, m.z - p.z) < R * .6 && !m.gone) { m.gone = true; setTimeout(() => { if (mines.includes(m)) blowMine(m); }, 90 + Math.random() * 120); }
   for (const t of tanks) {
     if (!t.alive || t === skip) continue;
     const d = t.center.distanceTo(p); if (d > R) continue;
@@ -1841,7 +1872,7 @@ function damage(t, amount, attacker, from) {
   if (!t.alive || t.invuln > 0 || state === 'over') return 0;
   if (attacker && attacker !== t && !foes(attacker, t)) return 0;       // no harm to friends
   if (attacker && attacker !== t) amount = Math.max(1, Math.round(amount * attacker.K.dmg * (attacker.isBot && !t.isBot ? SKILL[skill].dmg : 1)));
-  t.hp -= amount; t.lastHitBy = attacker;
+  t.hp -= amount; t.lastHitBy = attacker; t.hitAt = time;
   hurtFx(t, amount, from);
   netEv(['d', t.slot, amount, from ? r2(from.x) : null, from ? r2(from.z) : null]);
   if (t.hp <= 0) kill(t, attacker);
@@ -1865,9 +1896,10 @@ function kill(t, attacker) {
     rumbleTank(attacker, .2, .6, 200);
     if (!attacker.isBot) tankMsg(attacker, { text: `DESTROYED ${t.name}`, col: t.color.css, t: 2.5, big: true });
   }
+  if (mode === 'capture' && attacker && attacker !== t && attacker.team != null && state === 'play') CAP.score[attacker.team] += 3;
   netEv(['k', t.slot, attacker ? attacker.slot : -1]);
   wreck(t, attacker);
-  if (state !== 'play' || mode === 'waves' || !attacker || attacker === t) return;
+  if (state !== 'play' || mode === 'waves' || mode === 'capture' || !attacker || attacker === t) return;
   if ((mode === 'teams' ? teamKills(attacker.team) : attacker.kills) >= matchKills) endMatch(attacker);
 }
 // tank destroyed: state + visuals (shared by host and LAN clients)
@@ -1956,23 +1988,133 @@ function fxSplash(p) {
 }
 
 /* =====================================================================
+   V4: weather, things from crates (mines, smoke, air strike), villages to capture
+   ===================================================================== */
+const sided = m => m === 'teams' || m === 'capture';
+let sight = 400;                       // how far a gunner can lock on in this weather
+const ITEMS = { mine: { n: 3, name: 'MINES', css: '#ff8d6a', mark: '✹' }, smoke: { n: 2, name: 'SMOKE', css: '#cfd8dc', mark: '☁' }, strike: { n: 1, name: 'AIR STRIKE', css: '#7fc4ff', mark: '✈' } }, ITEM_IDS = Object.keys(ITEMS);
+let mines = [], smokes = [], strikes = [], mineNo = 0;
+const mineGeo = mergeGeometries([new THREE.CylinderGeometry(.62, .7, .2, 14).toNonIndexed(), new THREE.CylinderGeometry(.2, .24, .14, 10).translate(0, .15, 0).toNonIndexed()]), mineMat = new THREE.MeshStandardMaterial({ color: 0x3c4034, roughness: .7, metalness: .4 });
+const jetGeo = mergeGeometries([new THREE.ConeGeometry(.9, 5, 8).rotateX(Math.PI / 2).translate(0, 0, 7), new THREE.CylinderGeometry(.9, .7, 9, 8).rotateX(Math.PI / 2), new THREE.BoxGeometry(13, .2, 3.4).translate(0, 0, -.6), new THREE.BoxGeometry(5, .16, 1.8).translate(0, 0, -4), new THREE.BoxGeometry(.18, 2.4, 2).translate(0, 1.3, -3.8)].map(g => g.index ? g.toNonIndexed() : g)), jetMat = new THREE.MeshStandardMaterial({ color: 0x6f7b80, roughness: .5, metalness: .5 });
+function clearItems() { for (const m of mines) scene.remove(m.mesh); for (const s of strikes) scene.remove(s.jet); mines = []; smokes = []; strikes = []; }
+function useItem(t) {
+  const it = t.item; if (!it || it.n <= 0 || countdown > 0) return;
+  if (it.k === 'mine') {
+    const d = 4.6 * t.K.size, x = t.pos.x - Math.sin(t.yaw) * d, z = t.pos.z - Math.cos(t.yaw) * d; if (groundAt(x, z) < WATER_Y - .2) { tankMsg(t, { text: 'NOT IN THE WATER', col: '#ffb0a0', t: 1.2 }); return; }
+    layMine(++mineNo, x, z, t); netEv(['mi', mineNo, r2(x), r2(z), t.slot]);
+  } else if (it.k === 'smoke') { addSmoke(t.pos.x, t.pos.z); netEv(['sm', r2(t.pos.x), r2(t.pos.z)]); }
+  else {
+    const g = t.aimPt, d = Math.hypot(g.x - t.pos.x, g.z - t.pos.z); if (d < 30) { tankMsg(t, { text: 'TOO NEAR', col: '#ffb0a0', t: 1.2 }); return; }
+    const a = t.aimYaw + Math.PI / 2 + rand(-.5, .5); addStrike(g.x, g.z, a, t); netEv(['as', r2(g.x), r2(g.z), r2(a), t.slot]);
+  }
+  if (--it.n <= 0) t.item = null; if (t.local) Sfx.ui(t.viewPan, false);
+}
+function layMine(id, x, z, owner) { const m = new THREE.Mesh(mineGeo, mineMat), y = groundAt(x, z); m.position.set(x, y + .06, z); groundNormal(x, z, _v2); m.quaternion.setFromUnitVectors(UP, _v2); m.castShadow = m.receiveShadow = true; scene.add(m); mines.push({ id, x, z, y, owner, arm: 1.2, mesh: m }); if (mines.length > 48) { const o = mines.shift(); scene.remove(o.mesh); } }
+function blowMine(m) {
+  mines = mines.filter(o => o !== m); scene.remove(m.mesh); const p = new THREE.Vector3(m.x, m.y + .4, m.z); fxExplosion(p, 1.7, 'dirt'); addScorch(m.x, m.z, 6); Sfx.boom(p, 1.2, null);
+  if (!NET.mirror) { netEv(['mx', m.id]); splash(p, 6.5, 74, m.owner, null, true); }
+}
+function addSmoke(x, z) { smokes.push({ x, z, y: groundAt(x, z), t: 15, e: 0 }); Sfx.noiseHit({ dur: 1.6, type: 'highpass', f0: 1800, f1: 900, vol: .3 * Sfx.spatial(_v1.set(x, 0, z))[0] }); }
+const inSmoke = (ax, ay, az, bx, by, bz) => smokes.some(s => { if (s.t > 14.2 || s.t < 1) return false; const dx = bx - ax, dy = by - ay, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz || 1, t = clamp(((s.x - ax) * dx + (s.y + 2.5 - ay) * dy + (s.z - az) * dz) / l2, 0, 1); return Math.hypot(ax + dx * t - s.x, ay + dy * t - s.y - 2.5, az + dz * t - s.z) < 8; });
+function addStrike(x, z, a, owner) { const jet = new THREE.Mesh(jetGeo, jetMat); jet.visible = false; jet.rotation.y = a; scene.add(jet); strikes.push({ x, z, a, owner, t: 0, n: 0, jet, whoosh: false }); }
+function updateItems(dt) {
+  for (const m of [...mines]) { m.arm -= dt; if (NET.mirror || m.arm > 0) continue; if (tanks.some(t => t.alive && t !== m.owner && foes(t, m.owner) && t.invuln <= 0 && Math.hypot(t.pos.x - m.x, t.pos.z - m.z) < 2.7 * t.K.size)) blowMine(m); }
+  for (const s of smokes) {
+    s.t -= dt; s.e += dt * (s.t > 13.5 ? 60 : 15);
+    while (s.e > 1) { s.e--; if (s.t < 2.5) continue; const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 6.5, g = rand(.78, .95); smokeP.emit(s.x + Math.cos(a) * r * .5, s.y + rand(.3, 4), s.z + Math.sin(a) * r * .5, Math.cos(a) * r * .35, rand(.1, .6), Math.sin(a) * r * .35, rand(3.4, 4.6), 4, rand(9, 12), g, g, g, .8, g, g, g, 0, .5, 0, rand(-.2, .2)); }
+  }
+  smokes = smokes.filter(s => s.t > 0);
+  for (const s of strikes) {
+    s.t += dt; const dx = Math.sin(s.a), dz = Math.cos(s.a), g = groundAt(s.x, s.z);
+    if (s.t < 3.4 && Math.random() < dt * 30) smokeP.emit(s.x, g + .3, s.z, rand(-.5, .5), rand(4, 7), rand(-.5, .5), rand(1.5, 2.5), .8, 3.4, 1, .25, .18, .8, .9, .3, .25, 0, .4);
+    if (!s.whoosh && s.t > 1.6) { s.whoosh = true; const [v, pan] = Sfx.spatial(_v1.set(s.x, g + 60, s.z)); Sfx.noiseHit({ dur: 3.6, type: 'bandpass', f0: 260, f1: 1500, q: .8, vol: Math.min(1, 1.5 * v + .1), pan, attack: 1.7 }); for (const h of humans) if (h.alive && Math.hypot(h.pos.x - s.x, h.pos.z - s.z) < 45) h.msgs.push({ text: 'AIR STRIKE! MOVE!', col: '#ff6a52', t: 2, big: true }); }
+    const f = (s.t - 3.4) * 130; s.jet.visible = s.t > .6; s.jet.position.set(s.x + dx * f, g + 62 + Math.max(0, f - 200) * .12, s.z + dz * f); s.jet.rotation.y = s.a;
+    while (s.n < 8 && s.t > 3.3 + s.n * .13) { const o = (s.n - 3.5) * 9, x = s.x + dx * o + (((s.n * 37) % 7) - 3), z = s.z + dz * o + (((s.n * 53) % 7) - 3), p = new THREE.Vector3(x, Math.max(groundAt(x, z), WATER_Y) + .3, z); s.n++; fxExplosion(p, 1.9, 'dirt'); addScorch(x, z, 7); Sfx.boom(p, 1.3, null); if (!NET.mirror) splash(p, 11, 62, s.owner, null, true); }
+  }
+  strikes = strikes.filter(s => { if (s.t < 7.5) return true; scene.remove(s.jet); return false; });
+}
+// ---- three villages; who stands there alone takes it, who holds it gets points
+const CAP = { pts: [], score: [0, 0], goal: 200 }, ZONE = 28, LETTER = 'ABC';
+const teamCss = k => k === 0 || k === 1 ? TEAMS[k].css : '#e6eadf';
+function clearCapture() { for (const p of CAP.pts) scene.remove(p.obj); CAP.pts = []; CAP.score = [0, 0]; }
+function setCapture(list, goal) {
+  clearCapture(); CAP.goal = goal;
+  CAP.pts = list.map(q => {
+    const obj = new THREE.Group(), g = groundAt(q.x, q.z), pole = new THREE.Mesh(new THREE.CylinderGeometry(.09, .13, 11, 8).translate(0, 5.5, 0), steelMat), flag = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.6, 10, 1).translate(2.2, 9.5, 0), new THREE.MeshStandardMaterial({ color: 0xe6eadf, side: THREE.DoubleSide, roughness: .8, emissive: 0xe6eadf, emissiveIntensity: .25 }));
+    pole.castShadow = flag.castShadow = true; obj.add(pole, flag); obj.position.set(q.x, g, q.z);
+    const pos = [], idx = []; for (let i = 0; i <= 96; i++) { const a = i / 96 * TAU; for (const r of [ZONE - .5, ZONE + .5]) { const x = Math.cos(a) * r, z = Math.sin(a) * r; pos.push(x, Math.max(groundAt(q.x + x, q.z + z), WATER_Y) + .16 - g, z); } if (i < 96) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
+    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setIndex(idx); const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0xe6eadf, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 })); obj.add(ring);
+    scene.add(obj); return { x: q.x, z: q.z, y: g, name: q.name || '', val: 0, own: -1, obj, flag, ring };
+  });
+}
+function choosePlaces() {
+  const far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  if (BIG && villages.length > 2) { const inner = villages.filter(v => Math.max(Math.abs(v.x), Math.abs(v.z)) < ARENA - 200), src = inner.length ? inner : villages, near = c => [...villages].sort((a, b) => far(a, c) - far(b, c)).slice(0, 3), c = src.map(v => [far(near(v)[2], v), v]).sort((a, b) => a[0] - b[0]).slice(0, Math.max(3, src.length >> 1)); return near(c[Math.random() * c.length | 0][1]); }
+  const dry = [{ x: 0, z: 0 }, ...pickups, ...spawns].filter(p => groundAt(p.x, p.z) > WATER_Y + .6), out = []; for (const p of dry) if (out.length < 3 && out.every(q => far(p, q) > 62)) out.push({ x: p.x, z: p.z }); while (out.length < 3) out.push({ x: spawns[out.length * 2].x * .5, z: spawns[out.length * 2].z * .5 }); return out;
+}
+function updateCapture(dt) {
+  if (mode !== 'capture') return;
+  for (const p of CAP.pts) {
+    if (!NET.mirror && state === 'play' && countdown <= 0) {
+      const n = [0, 0]; for (const t of tanks) if (t.alive && (t.team === 0 || t.team === 1) && Math.hypot(t.pos.x - p.x, t.pos.z - p.z) < ZONE) n[t.team]++;
+      const k = n[0] && !n[1] ? 0 : n[1] && !n[0] ? 1 : -1, was = p.own;
+      if (k >= 0) { p.val = clamp(p.val + (k ? 1 : -1) * dt / 6 * Math.min(2, .5 + n[k] * .5), -1, 1); if (p.own >= 0 && p.own !== k && (k ? p.val >= 0 : p.val <= 0)) p.own = -1; if (p.val === (k ? 1 : -1)) p.own = k; }
+      else if (!n[0] && !n[1]) p.val = p.own < 0 ? approach(p.val, 0, dt / 12) : approach(p.val, p.own ? 1 : -1, dt / 12);
+      if (p.own !== was && p.own >= 0) tellAll(`${LETTER[CAP.pts.indexOf(p)]}${p.name ? ' ' + p.name.toUpperCase() : ''}  ·  ${TEAMS[p.own].name}`, teamCss(p.own), 3, true);
+      if (p.own >= 0) CAP.score[p.own] += dt * .5;
+    }
+    const c = p.own < 0 ? 0xe6eadf : p.own ? 0xff4a34 : 0x3f8cff; if (p.shown !== c) { p.shown = c; p.flag.material.color.setHex(c); p.flag.material.emissive.setHex(c); p.ring.material.color.setHex(c); if (p.own >= 0 && state === 'play') Sfx.ui(0, true); }
+    const a = p.flag.geometry.attributes.position; for (let i = 0; i < a.count; i++) a.setZ(i, Math.sin(time * 5 - a.getX(i) * 1.6) * .12 * a.getX(i)); a.needsUpdate = true; p.flag.position.y = -(1 - Math.abs(p.val)) * 6;
+  }
+  if (!NET.mirror && state === 'play') { const k = CAP.score[0] >= CAP.goal ? 0 : CAP.score[1] >= CAP.goal ? 1 : -1; if (k >= 0) endMatch(tanks.find(t => t.team === k) || tanks[0]); }
+}
+// ---- the map: a picture of the ground, drawn once, and what moves on top of it
+let mapAll = null; const hexRgb = h => typeof h === 'number' ? [h >> 16 & 255, h >> 8 & 255, h & 255] : [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function mapPicture(cx, cz, half, S = 460) {
+  const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), im = g.createImageData(S, S), G = hexRgb(TH.ground.grass[1]), D = hexRgb(TH.water.deep), L = hexRgb(TH.water.shallow), st = 2 * half / S, rows = [new Float32Array(S + 1), new Float32Array(S + 1)];
+  const row = (j, o) => { for (let i = 0; i <= S; i++) { const x = cx - half + (i + .5) * st, z = cz - half + (j + .5) * st; o[i] = Math.abs(x) > MAP || Math.abs(z) > MAP ? 1e3 : groundAt(x, z); } };
+  row(0, rows[0]);
+  for (let j = 0; j < S; j++) { row(j + 1, rows[1]); const a = rows[0], b = rows[1]; for (let i = 0; i < S; i++) { const h = a[i], q = (j * S + i) * 4; let r; if (h > 900) r = [18, 22, 20]; else if (h < WATER_Y - (iceOn ? -.05 : 0)) { const k = clamp((WATER_Y - h) / 1.3, 0, 1); r = [0, 1, 2].map(m => lerp(L[m], D[m], iceOn ? .3 : k)); } else { const s = clamp(.8 + ((h - a[i + 1]) + (h - b[i])) / st * -Math.min(.9, 5 / st + .25), .52, 1.12) * (.86 + clamp(h / 110, 0, .22)), m = (G[0] + G[1] + G[2]) / 3; r = G.map(v => lerp(m, v, .72) * s); } im.data[q] = r[0]; im.data[q + 1] = r[1]; im.data[q + 2] = r[2]; im.data[q + 3] = 255; } rows.reverse(); }
+  g.putImageData(im, 0, 0); const X = x => (x - cx + half) / st, Y = z => (z - cz + half) / st, leaf = TH.snow ? 'rgba(70,96,104,.55)' : TH.dunes ? 'rgba(70,110,60,.5)' : 'rgba(28,62,30,.5)';
+  g.fillStyle = leaf; if (BIG) for (const w of woods) { if (groundAt(w.x, w.z) < WATER_Y + .5) continue; const r = w.R / st * .9; if (r < .9) continue; g.beginPath(); g.arc(X(w.x), Y(w.z), r, 0, 7); g.fill(); } else for (const t of trees) { g.beginPath(); g.arc(X(t.x), Y(t.z), 2.4 / st, 0, 7); g.fill(); }
+  g.lineCap = g.lineJoin = 'round'; for (const [col, w] of [['rgba(60,44,28,.8)', 9], ['#e3cfa4', 5.5]]) { g.strokeStyle = col; g.lineWidth = Math.max(col[0] === '#' ? 1.7 : 3.4, w / st); for (const { pts } of roads) { g.beginPath(); pts.forEach((p, i) => i % 3 && i < pts.length - 1 ? 0 : i ? g.lineTo(X(p.x), Y(p.z)) : g.moveTo(X(p.x), Y(p.z))); g.stroke(); } }
+  g.fillStyle = '#5a2f22'; for (const r of ruinList) { const s = Math.max(1.6, r.r * 1.1 / st); g.fillRect(X(r.x) - s / 2, Y(r.z) - s / 2, s, s); }
+  return { c, cx, cz, half };
+}
+function drawBigMap(t, v) {
+  const g = hctx, u = Math.min(v.w, v.h) / 100, side = Math.min(v.w * .94, v.h * .86), x0 = v.x + (v.w - side) / 2, y0 = v.y + (v.h - side) / 2, near = t.mapMode === 1 && BIG, half = near ? (HUGE ? 1500 : 500) : MAP;
+  let P; if (near) { P = t.mapPic; if (!P || P.world !== worldSeed || P.half !== half || Math.hypot(P.cx - t.pos.x, P.cz - t.pos.z) > half * .3) { const lim = Math.max(0, MAP - half); P = t.mapPic = mapPicture(clamp(t.pos.x, -lim, lim), clamp(t.pos.z, -lim, lim), half); P.world = worldSeed; } } else P = mapAll ||= mapPicture(0, 0, MAP, HUGE ? 700 : 500);
+  g.save(); g.fillStyle = 'rgba(6,10,8,.72)'; g.fillRect(x0 - u * 1.2, y0 - u * 1.2, side + u * 2.4, side + u * 2.4); g.beginPath(); g.rect(x0, y0, side, side); g.clip(); g.imageSmoothingEnabled = true; g.drawImage(P.c, x0, y0, side, side);
+  const X = x => x0 + (x - P.cx + half) / (2 * half) * side, Y = z => y0 + (z - P.cz + half) / (2 * half) * side, dot = (x, z, r, col) => { g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,.8)'; g.lineWidth = Math.max(1, u * .25); g.beginPath(); g.arc(X(x), Y(z), r, 0, 7); g.fill(); g.stroke(); };
+  const label = (s, x, y, size, col) => { g.lineWidth = u * .5; g.strokeStyle = 'rgba(0,0,0,.75)'; g.font = `600 ${size}px Rajdhani, sans-serif`; g.textAlign = 'center'; g.strokeText(s, x, y); g.fillStyle = col; g.fillText(s, x, y); };
+  if (near || !HUGE || v.w > 700) for (const w of near || !HUGE ? villages : villages.filter((_, i) => i % 3 === 0)) label(w.name, X(w.x), Y(w.z) - u * 2, u * (near ? 2.3 : 1.7), '#fff6dc');
+  if (near || !BIG) for (const p of pickups) if (p.active) { g.fillStyle = PICK_CSS[p.type]; g.fillRect(X(p.x) - u * .55, Y(p.z) - u * .55, u * 1.1, u * 1.1); }
+  if (mode === 'capture') CAP.pts.forEach((p, i) => { dot(p.x, p.z, u * 2.3, teamCss(p.own)); g.fillStyle = '#111'; g.font = `700 ${u * 3}px Rajdhani, sans-serif`; g.textAlign = 'center'; g.fillText(LETTER[i], X(p.x), Y(p.z) + u * .15); });
+  for (const m of mines) if (!foes(t, m.owner)) dot(m.x, m.z, u * .5, '#ff8d6a');
+  for (const o of tanks) if (o !== t && o.alive && !o.out && (!foes(t, o) || tanks.some(f => f.alive && !foes(t, f) && (f === t || f.team === t.team && t.team != null) && f.pos.distanceTo(o.pos) < 450))) dot(o.pos.x, o.pos.z, u * (foes(t, o) ? 1.1 : 1.3), sideCss(o));
+  g.translate(X(t.pos.x), Y(t.pos.z)); g.rotate(Math.PI - t.aimYaw); g.fillStyle = GREEN; g.strokeStyle = '#000'; g.lineWidth = u * .4; g.beginPath(); g.moveTo(0, -u * 2.8); g.lineTo(u * 1.8, u * 2); g.lineTo(0, u * 1); g.lineTo(-u * 1.8, u * 2); g.closePath(); g.stroke(); g.fill(); g.restore();
+  const km = half > 2000 ? 2000 : half > 900 ? 500 : half > 300 ? 200 : 100, w = km / (2 * half) * side; g.fillStyle = '#fff'; g.fillRect(x0 + u * 2, y0 + side - u * 2.4, w, u * .5); txt(g, km >= 1000 ? km / 1000 + ' km' : km + ' m', x0 + u * 2, y0 + side - u * 4, u * 2, '#fff', 'left', 700); txt(g, 'N', x0 + side - u * 3, y0 + u * 3, u * 3, '#fff', 'center', 700);
+}
+/* =====================================================================
    Pickups / environment updates
    ===================================================================== */
 function updateWorld(dt, time) {
+  updateItems(dt); updateCapture(dt);
   for (const p of pickups) {
     if (!p.active) { p.respawn -= dt; if (p.respawn <= 0) { p.active = true; p.mesh.visible = true; } continue; }
     p.mesh.position.set(p.x, p.y + 1.4 + Math.sin(time * 2.2 + p.x) * .25, p.z);
     p.mesh.rotation.set(.35, time * 1.2, .2);
     if (Math.random() < dt * 14 && (!BIG || humans.some(h => Math.hypot(h.pos.x - p.x, h.pos.z - p.z) < 260))) {
-      const a = rand(0, TAU), c = p.type === 'repair' ? [.35, 1, .3] : [1, .65, .2];
+      const a = rand(0, TAU), c = hexRgb(PICK_CSS[p.type]).map(v => v / 255);
       glowP.emit(p.x + Math.cos(a) * 1.6, p.y + .3, p.z + Math.sin(a) * 1.6, 0, rand(1.2, 2.4), 0, rand(.9, 1.4), .7, .2, c[0], c[1], c[2], .8, c[0], c[1], c[2], 0, 0, 0);
     }
     if (NET.mirror) continue;   // the host decides who collects pickups
     for (const t of tanks) {
       if (!t.alive || t.waveFoe || Math.hypot(t.pos.x - p.x, t.pos.z - p.z) > 3.6) continue;
-      if (p.type === 'repair' && t.pct >= 100) continue;
+      if (p.type === 'repair' && t.pct >= 100 || ITEMS[p.type] && t.item?.k === p.type && t.item.n >= ITEMS[p.type].n) continue;
       p.active = false; p.respawn = 20; p.mesh.visible = false;
       if (p.type === 'repair') { t.hp = Math.min(t.maxHp, t.hp + 50); tankMsg(t, { text: 'FIELD REPAIR  +50', col: '#8dff7a', t: 2 }); }
+      else if (ITEMS[p.type]) { t.item = { k: p.type, n: ITEMS[p.type].n }; tankMsg(t, { text: `${ITEMS[p.type].mark}  ${ITEMS[p.type].name} × ${ITEMS[p.type].n}`, col: ITEMS[p.type].css, t: 2 }); }
       else { t.rapid = 14; tankMsg(t, { text: 'RAPID LOADER  14s', col: '#ffb347', t: 2 }); }
       if (t.local) { Sfx.ui(t.viewPan); rumbleTank(t, .15, .45, 140); }
       if (t.remote) netEv(['p', t.slot]);
@@ -1999,7 +2141,45 @@ function updateWorld(dt, time) {
 /* =====================================================================
    AI
    ===================================================================== */
+// V4: where a tank can go. Squares of 12 m; a bridge counts as its middle line
+const NAV = 12;
+function navPoint(x, z) {
+  if (Math.abs(x) > ARENA - 6 || Math.abs(z) > ARENA - 6) return null;
+  if (decks.length && deckFlag[clamp(Math.floor((z + MAP) / GC), 0, GN - 1) * GN + clamp(Math.floor((x + MAP) / GC), 0, GN - 1)]) for (const d of decks) { const dx = x - d.x, dz = z - d.z, l = dx * d.dx + dz * d.dz; if (l > -4 && l < d.L + 4 && Math.abs(dx * d.dz - dz * d.dx) < 8.6) return { x: d.x + d.dx * l, z: d.z + d.dz * l, deck: true }; }
+  return { x, z, wet: groundAt(x, z) < WATER_Y - .5 };      // slow and without cover, so only when there is no other way
+}
+// can one drive straight there? (water and walls)
+function openWay(ax, az, bx, bz) {
+  const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 5); for (let i = 1; i <= n; i++) { const x = lerp(ax, bx, i / n), z = lerp(az, bz, i / n); if (groundAt(x, z) < WATER_Y - .5) return false; if (i < n) for (const o of gridQuery(x, z, 2)) if ((o.type === 'wall' && !o.rail || o.type === 'rock' && o.cr > 1.2) && circlePush(o, x, z, 2.7, _push)) return false; if (decks.length && Math.abs(deckAt(x, z) - groundAt(x, z)) < .01) for (const o of gridQuery(x, z, 2)) if (o.rail && circlePush(o, x, z, 1.4, _push)) return false; } return true;
+}
+const _push = { x: 0, z: 0 };
+function findRoute(ax, az, bx, bz) {
+  const d = Math.hypot(bx - ax, bz - az), max = 1500; if (d > max) { bx = ax + (bx - ax) / d * max; bz = az + (bz - az) / d * max; }
+  const pad = Math.min(420, 140 + d * .35), x0 = Math.min(ax, bx) - pad, z0 = Math.min(az, bz) - pad, n = Math.ceil((Math.max(Math.abs(bx - ax), Math.abs(bz - az)) + 2 * pad) / NAV), info = new Map(), C = v => Math.floor(v / NAV), at = (i, k) => x0 + (i + .5) * NAV;
+  const look = (i, k) => { const q = k * n + i; let v = info.get(q); if (v !== undefined) return v; const x = x0 + (i + .5) * NAV, z = z0 + (k + .5) * NAV, p = navPoint(x, z); if (p) { p.h = groundAt(p.x, p.z); p.c = p.deck ? .8 : p.wet ? 7 : roadW && roadW[clamp(Math.round((z + MAP) / CELL), 0, SEG) * (SEG + 1) + clamp(Math.round((x + MAP) / CELL), 0, SEG)] > 60 ? .7 : 1; if (!p.deck) for (const o of gridQuery(x, z, 4)) if (o.type === 'wall' && !o.rail || o.type === 'rock' && o.cr > 1.2) { p.near = true; if (circlePush(o, x, z, 2.7, _push)) p.c += 2; } } info.set(q, p); return p; };
+  const { way } = findWay(n, C(ax - x0), C(az - z0), C(bx - x0), C(bz - z0), (i, k, a, b) => { const p = look(a, b), o = look(i, k); if (!p) return Infinity; return p.c + (o && (p.near || o.near) && !openWay(o.x, o.z, p.x, p.z) ? 30 : 0) + Math.max(0, Math.abs(p.h - (o ? o.h : p.h)) - 2) * .35; }, 5000);
+  return way.map(([i, k]) => look(i, k)).filter(Boolean).slice(way.length > 2 ? 1 : 0);
+}
 class Bot {
+  // a place near by that the enemy does not see
+  cover(tg) {
+    const t = this.t, eye = tg.eye.lengthSq() ? tg.eye : tg.center.clone(); let best = null, bd = 1e9;
+    for (let i = 0; i < 18; i++) { const a = i * 2.4 + t.slot, d = 9 + i * 1.7, x = t.pos.x + Math.sin(a) * d, z = t.pos.z + Math.cos(a) * d, g = groundAt(x, z); if (d > bd || g < WATER_Y || Math.abs(x) > ARENA - 8 || Math.abs(z) > ARENA - 8) continue; if (lineOfSight(eye, _v1.set(x, g + 1.9, z)) || !openWay(t.pos.x, t.pos.z, x, z)) continue; best = { x, z }; bd = d; }
+    return best;
+  }
+  // which village now? The nearest one that is not ours; every tank has a favourite, so they do not all go to one
+  village() {
+    const t = this.t; let best = null, bs = 1e9; CAP.pts.forEach((p, i) => { const d = Math.hypot(p.x - t.pos.x, p.z - t.pos.z), mine = p.own === t.team, enemy = tanks.some(o => foes(o, t) && o.alive && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 60), pals = tanks.filter(o => o !== t && o.bot && o.alive && o.team === t.team && o.bot.goal === p).length; const s = d + (mine && !(p.val > -1 && p.val < 1) && !enemy ? 900 : 0) + pals * 220 + ((t.slot + i) % 3) * 60 - (this.goal === p ? 80 : 0); if (s < bs) { bs = s; best = p; } }); return best;
+  }
+  // the next point on the way to dest; a new way is looked for now and then
+  follow(dest, dt) {
+    const t = this.t; this.wayT = (this.wayT ?? Math.random()) - dt;
+    if (this.wayT <= 0 || this.wayTo && Math.hypot(this.wayTo.x - dest.x, this.wayTo.z - dest.z) > 60) { this.wayT = rand(2, 3.2); this.wayTo = { x: dest.x, z: dest.z }; const d = Math.hypot(dest.x - t.pos.x, dest.z - t.pos.z); this.way = d < 14 || (d < 700 && openWay(t.pos.x, t.pos.z, dest.x, dest.z)) ? null : findRoute(t.pos.x, t.pos.z, dest.x, dest.z); }
+    const w = this.way; if (!w || !w.length) return dest;
+    while (w.length > 1 && Math.hypot(w[0].x - t.pos.x, w[0].z - t.pos.z) < 9) w.shift();
+    for (let k = Math.min(4, w.length - 1); k > 0; k--) if (!w.slice(0, k).some(p => p.deck) && openWay(t.pos.x, t.pos.z, w[k].x, w[k].z)) { w.splice(0, k); break; }
+    if (w.length === 1 && Math.hypot(w[0].x - t.pos.x, w[0].z - t.pos.z) < 9) { this.way = null; return dest; } return w[0];
+  }
   constructor(t) { this.t = t; this.target = null; this.retarget = 0; this.stuck = 0; this.unstuck = 0; this.side = Math.random() < .5 ? 1 : -1; this.err = 0; this.errT = 0; this.wander = null; this.wanderT = 0; this.S = SKILL[skill]; this.reaction = rand(...this.S.react); this.seen = 0; this.hold = 0; this.ahead = null; }
   think(dt) {
     const t = this.t, c = { throttle: 0, steer: 0, turret: 0, fire: false, zoom: false };
@@ -2018,22 +2198,32 @@ class Bot {
     if (repair) dest = { x: repair.x, z: repair.z };
     else if (tg) {
       const dx = tg.pos.x - t.pos.x, dz = tg.pos.z - t.pos.z, d = Math.hypot(dx, dz) || .01;
-      if (d > 95) dest = { x: tg.pos.x, z: tg.pos.z };
+      this.hideT = (this.hideT || 0) - dt; const hurt = time - t.hitAt < 2.5;
+      if (this.hide && (this.hideT <= 0 || (t.reload < .2 && t.pct > 60))) this.hide = null;
+      if (!this.hide && this.hideT <= -6 && S.cover && d < sight && (t.pct < 45 || (hurt && t.reload > 1))) { this.hideT = -4.5; if (Math.random() < S.cover) { this.hide = this.cover(tg); if (this.hide) this.hideT = t.pct < 45 ? 7 : 3.5; } }
+      const far = Math.min(95, sight * .6); this.goal = mode === 'capture' ? this.village() : null;
+      if (this.hide) dest = this.hide;
+      else if (this.goal && (d > 150 || !t.lock)) { const G = this.goal, n = Math.hypot(G.x - t.pos.x, G.z - t.pos.z); dest = n < ZONE * .6 ? { x: t.pos.x, z: t.pos.z } : G; }
+      else if (d > far) dest = { x: tg.pos.x, z: tg.pos.z };
       else { const k = d < 40 ? -.6 : .15; dest = { x: t.pos.x + dx / d * k * 30 + dz / d * this.side * 30, z: t.pos.z + dz / d * k * 30 - dx / d * this.side * 30 }; }
     } else {
       this.wanderT -= dt;
       if (!this.wander || this.wanderT <= 0) { this.wander = BIG ? { x: clamp(t.pos.x + rand(-120, 120), -ARENA, ARENA), z: clamp(t.pos.z + rand(-120, 120), -ARENA, ARENA) } : { x: rand(-120, 120), z: rand(-120, 120) }; this.wanderT = 10; }
       dest = this.wander;
     }
-    let dyaw = wrap(Math.atan2(dest.x - t.pos.x, dest.z - t.pos.z) - t.yaw);
+    const stay = Math.hypot(dest.x - t.pos.x, dest.z - t.pos.z) < 5, step = stay ? dest : this.follow(dest, dt), onDeck = decks.length && Math.abs(deckAt(t.pos.x, t.pos.z) - groundAt(t.pos.x, t.pos.z)) < .01;
+    let dyaw = stay ? 0 : wrap(Math.atan2(step.x - t.pos.x, step.z - t.pos.z) - t.yaw);
     // obstacle probe
-    const probe = (a, dist) => { const x = t.pos.x + Math.sin(a) * dist, z = t.pos.z + Math.cos(a) * dist; if (Math.abs(x) > ARENA - 4 || Math.abs(z) > ARENA - 4) return true; if (groundAt(x, z) < WATER_Y - .6) return true; const o = { x: 0, z: 0 }; for (const ob of gridQuery(x, z, 3)) if (ob.type !== 'tree' && circlePush(ob, x, z, 2.8, o)) return true; return false; };
-    if (probe(t.yaw, 7) || probe(t.yaw, 12)) { const l = probe(t.yaw + .7, 9), r = probe(t.yaw - .7, 9); dyaw = !l ? 1 : !r ? -1 : this.side * 2; }
+    const probe = (a, dist) => { const x = t.pos.x + Math.sin(a) * dist, z = t.pos.z + Math.cos(a) * dist; if (Math.abs(x) > ARENA - 4 || Math.abs(z) > ARENA - 4) return true; if (groundAt(x, z) < WATER_Y - .6) return true; const o = { x: 0, z: 0 }; for (const ob of gridQuery(x, z, 3)) if (ob.type !== 'tree' && circlePush(ob, x, z, ob.rail ? 1.5 : 2.8, o)) return true; return false; };
+    // on a way that was looked for, only what stands right in front matters
+    const led = this.way && this.way.length;
+    if (!stay && !(led && t.inWater) && !(led && openWay(t.pos.x, t.pos.z, step.x, step.z)) && !(led && onDeck) && (probe(t.yaw, led ? 5 : 7) || (!onDeck && !led && probe(t.yaw, 12)))) { const l = probe(t.yaw + .7, 9), r = probe(t.yaw - .7, 9); dyaw = !l ? 1 : !r ? -1 : this.side * 2; }
     c.steer = clamp(dyaw * 2, -1, 1);
     c.throttle = Math.abs(dyaw) > 1.3 ? .15 : S.drive;
-    if (Math.hypot(dest.x - t.pos.x, dest.z - t.pos.z) < 6) c.throttle = 0;
+    if (onDeck && Math.abs(dyaw) > .5) c.throttle = .12;
+    if (stay || Math.hypot(dest.x - t.pos.x, dest.z - t.pos.z) < 6) c.throttle = 0;
     if (Math.abs(t.speed) < 1 && c.throttle > .5) this.stuck += dt; else this.stuck = Math.max(0, this.stuck - dt);
-    if (this.stuck > 1.4) { this.unstuck = 1.3; this.stuck = 0; this.side *= -1; }
+    if (this.stuck > 1.4) { this.unstuck = rand(1, 2.2); this.wayT = 0; this.stuck = 0; this.side *= -1; }
     if (this.unstuck > 0) { this.unstuck -= dt; c.throttle = -1; c.steer = this.side; }
     // turret
     this.errT -= dt; if (this.errT <= 0) { this.errT = rand(.4, 1.2); this.err = rand(-S.err, S.err); }
@@ -2041,13 +2231,16 @@ class Bot {
       const d = tg.pos.distanceTo(t.pos);
       let ax = tg.pos.x, az = tg.pos.z; this.ahead = null;
       if (S.lead && Math.abs(tg.speed) > 2 && lineOfSight(t.eye, tg.center)) {      // hard: to where the target will be
-        const f = d / SHELL_SPEED + .05, v = tg.center; ax += Math.sin(tg.yaw) * tg.speed * f; az += Math.cos(tg.yaw) * tg.speed * f; this.ahead = new THREE.Vector3(ax, v.y + groundAt(ax, az) - groundAt(tg.pos.x, tg.pos.z), az);
+        const f = d / t.vs + .05, v = tg.center; ax += Math.sin(tg.yaw) * tg.speed * f; az += Math.cos(tg.yaw) * tg.speed * f; this.ahead = new THREE.Vector3(ax, v.y + groundAt(ax, az) - groundAt(tg.pos.x, tg.pos.z), az);
       }
       const want = Math.atan2(ax - t.pos.x, az - t.pos.z) + this.err * Math.min(1, d / 60);
       const diff = wrap(want - t.aimYaw);
       c.turret = clamp(diff * 5, -S.turn, S.turn);
       if (t.lock === tg || this.ahead) this.seen += dt; else this.seen = 0;
-      c.fire = this.seen > this.reaction && this.hold <= 0 && Math.abs(diff) < (S.lead ? .035 : .05) && d < S.see && countdown <= 0;
+      c.fire = this.seen > this.reaction && this.hold <= 0 && Math.abs(diff) < (S.lead ? .035 : .05) && d < Math.min(S.see, sight) && countdown <= 0;
+      // explosive shells for groups and for somebody behind armour; things from the crates when they help
+      if (t.reload > .3 || !this.sorted) { this.sorted = true; const g = tanks.filter(o => foes(o, t) && o.alive && o.pos.distanceTo(tg.pos) < 10).length; t.ammo = g > 1 || tg.kind === 'scout' ? 1 : 0; }
+      if (t.item && skill !== 'easy') { this.itemT = (this.itemT ?? rand(2, 6)) - dt; const k = t.item.k, back = Math.abs(wrap(Math.atan2(tg.pos.x - t.pos.x, tg.pos.z - t.pos.z) - t.yaw)) > 2; if (this.itemT <= 0 && (k === 'mine' ? d < 70 && back || (this.goal && d < 200 && Math.random() < .3) : k === 'smoke' ? t.pct < 50 && time - t.hitAt < 2 : t.lock === tg && d > 55 && Math.abs(tg.speed) < 4)) { useItem(t); this.itemT = rand(5, 11); } }
       if (c.fire && t.reload === 0) this.hold = RELOAD + rand(0, S.pause * 2);
     } else { this.ahead = null; c.turret = clamp(-t.turretYaw * 2, -1, 1); }
     return c;
@@ -2058,11 +2251,11 @@ class Bot {
    Input
    ===================================================================== */
 const KEYSETS = {
-  kb1: { label: 'Keyboard — WASD', up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'] },
-  kbm: { label: 'Mouse + WASD', mouse: true, up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'] },
-  kb2: { label: 'Keyboard — Arrows', up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], tl: ['Comma', 'Delete'], tr: ['Period', 'End'], eu: ['Semicolon', 'PageUp'], ed: ['Slash', 'PageDown'], fire: ['ControlRight', 'Enter'], zoom: ['ShiftRight'], view: ['Backslash', 'Home'] },
-  kb3: { label: 'Keyboard — IJKL', up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], tl: ['KeyU'], tr: ['KeyO'], eu: ['Digit8'], ed: ['KeyM'], fire: ['KeyH', 'KeyP'], zoom: ['KeyN'], view: ['KeyY'] },
-  kb4: { label: 'Keyboard — Numpad', up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], tl: ['Numpad7'], tr: ['Numpad9'], eu: ['NumpadAdd'], ed: ['NumpadSubtract'], fire: ['Numpad0', 'NumpadEnter'], zoom: ['NumpadDecimal', 'Numpad1'], view: ['Numpad3'] },
+  kb1: { label: 'Keyboard — WASD', up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT'] },
+  kbm: { label: 'Mouse + WASD', mouse: true, up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT'] },
+  kb2: { label: 'Keyboard — Arrows', up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], tl: ['Comma', 'Delete'], tr: ['Period', 'End'], eu: ['Semicolon', 'PageUp'], ed: ['Slash', 'PageDown'], fire: ['ControlRight', 'Enter'], zoom: ['ShiftRight'], view: ['Backslash', 'Home'], ammo: ['BracketLeft'], item: ['BracketRight'], map: ['Quote'] },
+  kb3: { label: 'Keyboard — IJKL', up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], tl: ['KeyU'], tr: ['KeyO'], eu: ['Digit8'], ed: ['KeyM'], fire: ['KeyH', 'KeyP'], zoom: ['KeyN'], view: ['KeyY'], ammo: ['KeyB'], item: ['Digit7'], map: ['Digit9'] },
+  kb4: { label: 'Keyboard — Numpad', up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], tl: ['Numpad7'], tr: ['Numpad9'], eu: ['NumpadAdd'], ed: ['NumpadSubtract'], fire: ['Numpad0', 'NumpadEnter'], zoom: ['NumpadDecimal', 'Numpad1'], view: ['Numpad3'], ammo: ['Numpad2'], item: ['NumpadMultiply'], map: ['NumpadDivide'] },
   touch: { label: 'Touch screen', touch: true, up: [], down: [], left: [], right: [], tl: [], tr: [], eu: [], ed: [], fire: [], zoom: [], view: [] },
 };
 const INPUTS = Object.keys(KEYSETS);
@@ -2074,7 +2267,7 @@ const keys = new Set();
 let layoutMap = null;
 navigator.keyboard?.getLayoutMap?.().then(m => { layoutMap = m; renderMenu(); }).catch(() => { });
 function keyLabel(code) {
-  const sp = { Space: 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ControlRight: 'R-Ctrl', ShiftRight: 'R-Shift', ShiftLeft: 'L-Shift', Enter: 'Enter', NumpadEnter: 'Num Enter', Delete: 'Del', PageDown: 'PgDn', PageUp: 'PgUp', End: 'End', Home: 'Home', Backslash: '\\', NumpadSubtract: 'Num −', NumpadDecimal: 'Num .', NumpadAdd: 'Num +' };
+  const sp = { Space: 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ControlRight: 'R-Ctrl', ShiftRight: 'R-Shift', ShiftLeft: 'L-Shift', Enter: 'Enter', NumpadEnter: 'Num Enter', Delete: 'Del', PageDown: 'PgDn', PageUp: 'PgUp', End: 'End', Home: 'Home', Backslash: '\\', NumpadSubtract: 'Num −', NumpadDecimal: 'Num .', NumpadAdd: 'Num +', NumpadMultiply: 'Num ×', NumpadDivide: 'Num ÷' };
   if (sp[code]) return sp[code];
   if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
   const l = keyMap.names[code] || layoutMap?.get(code); if (l) return l.toUpperCase();
@@ -2090,7 +2283,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   if (padKeys.waiting) { if (e.code === 'Escape') { padKeys.cancel(); renderMenu(); } return; }
-  if (state === 'play') for (const h of humans) if (KEYSETS[h.input].view.includes(e.code)) changeView(h);
+  if (state === 'play') for (const h of humans) for (const a of ['view', 'map', 'ammo', 'item']) if (KEYSETS[h.input][a]?.includes(e.code) && !pauseOpen()) act(h, a);
   if (state === 'play' && pauseOpen() ? keyMap.has('quit', e.code) : state === 'over' && overReady && keyMap.has('quit', e.code)) { e.preventDefault(); keys.clear(); showMenu(); return; }
   if (state === 'play' && pauseOpen() && e.code === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePause(); return; }
   if (state === 'play' && keyMap.has('pause', e.code)) { togglePause(); return; }
@@ -2100,6 +2293,11 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => { keys.clear(); Mouse.fire = Mouse.zoom = false; });
+// what one press does: view, map, the other shells, the thing from the crate
+function act(t, what) {
+  if (!t) return; if (what === 'view') changeView(t); else if (what === 'map') t.mapMode = (t.mapMode + 1) % (BIG ? 3 : 2);
+  else if (what === 'ammo') { t.wantAmmo = t.wantAmmo ? 0 : 1; Sfx.reloadClick(t.viewPan); } else if (what === 'item') t.itemPress = true;
+}
 function changeView(t) { t.view = t.view === 'behind' ? 'turret' : 'behind'; settings.view = t.view; saveSettings(); }
 const anyKey = list => list.some(k => keys.has(k));
 
@@ -2134,9 +2332,9 @@ document.addEventListener('pointerlockchange', () => {
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 // V2: the player says which button does what (pads.js); all other buttons never reach the game
 padKeys.setup({ store: 'ironclad.v4.pad', source: (get => () => get ? Array.from(get()) : [])(navigator.getGamepads?.bind(navigator)),
-  actions: [['fire', 'Fire', [7, 5]], ['zoom', 'Gunner sight (hold)', [6, 4]], ['center', 'Turret to the front', [3]], ['view', 'View: turret / behind', [2]], ['pause', 'Start, pause', [9]], ['ok', 'Join, confirm', [0]], ['leave', 'Leave, back', [1]]],
-  play: ['fire', 'zoom', 'center', 'view'], beside: ['ok', 'leave'], dpad: ['D-pad drives the tank', true] });
-const PLACE = { fire: BTN.RT, zoom: BTN.LT, center: BTN.Y, view: BTN.X, pause: BTN.START, ok: BTN.A, leave: BTN.B };
+  actions: [['fire', 'Fire', [7, 5]], ['zoom', 'Gunner sight (hold)', [6, 4]], ['center', 'Turret to the front', [3]], ['view', 'View: turret / behind', [2]], ['ammo', 'Other shells', [1]], ['item', 'Mine, smoke, air strike', [0]], ['map', 'Map', [8, 17]], ['pause', 'Start, pause', [9]], ['ok', 'Join, confirm', [0]], ['leave', 'Leave, back', [1]]],
+  play: ['fire', 'zoom', 'center', 'view', 'ammo', 'item', 'map'], beside: ['ok', 'leave'], dpad: ['D-pad drives the tank', true] });
+const PLACE = { fire: BTN.RT, zoom: BTN.LT, center: BTN.Y, view: BTN.X, pause: BTN.START, ok: BTN.A, leave: BTN.B, ammo: BTN.LB, item: BTN.RB, map: BTN.BACK };
 function seenPad(g) {
   if (!g || !g.connected) return g;
   const on = new Set(), quiet = padKeys.quiet;
@@ -2225,6 +2423,7 @@ function readInput(t) {
     c.zoom = c.zoom || bv(BTN.LT) > .35;
     c.center = c.center || b(BTN.Y);
   }
+  c.ammo = t.wantAmmo; c.item = t.itemPress; t.itemPress = false;
   let mdx = Mouse.dx, mdy = Mouse.dy, sens = MOUSE_SENS[settings.mouse] || MOUSE_SENS.medium;
   if (ks && ks.touch) {
     const f = Touch.read(humans.indexOf(t));
@@ -2249,7 +2448,7 @@ function readInput(t) {
   return c;
 }
 
-const Touch = makeTouch({ canvas: glCanvas, views: () => views, players: () => humans, playing: () => state === 'play' && !pauseOpen(), onView: i => changeView(humans[i]), onPause: () => togglePause() });
+const Touch = makeTouch({ canvas: glCanvas, views: () => views, players: () => humans, playing: () => state === 'play' && !pauseOpen(), onAct: (i, a) => act(humans[i], a), look: i => ({ ammo: humans[i]?.wantAmmo, item: humans[i]?.item && ITEMS[humans[i].item.k].mark + humans[i].item.n }), onPause: () => togglePause() });
 const touchScreen = navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches;
 
 function setQuality(name) {
@@ -2286,12 +2485,13 @@ window.__setQuality = setQuality;
 /* =====================================================================
    Menu / game flow
    ===================================================================== */
-const settings = { map: 'summer', size: 'large', mode: 'ffa', skill: 'medium', teams: 'players', view: 'behind', sound: .8, music: .6, humans: 2, bots: 2, kills: 5, split: 'side', quality: qName, mouse: 'medium', lanIp: '', inputs: ['kb1', 'kb2', 'kb3', 'kb4'] };
+const settings = { map: 'summer', size: 'large', weather: 'clear', points: 200, kinds: ['tank', 'tank', 'tank', 'tank'], mode: 'ffa', skill: 'medium', teams: 'players', view: 'behind', sound: .8, music: .6, humans: 2, bots: 2, kills: 5, split: 'side', quality: qName, mouse: 'medium', lanIp: '', inputs: ['kb1', 'kb2', 'kb3', 'kb4'] };
 if (touchScreen) { settings.humans = 1; settings.inputs[0] = settings.inputs[1] = 'touch'; }
 try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { }
 settings.quality = qName;
 if (!MOUSE_SENS[settings.mouse]) settings.mouse = 'medium';
 if (typeof settings.lanIp !== 'string') settings.lanIp = '';
+settings.kinds = [0, 1, 2, 3].map(i => PLAY_KINDS.includes(settings.kinds?.[i]) ? settings.kinds[i] : 'tank');
 settings.inputs = [0, 1, 2, 3].map(i => KEYSETS[settings.inputs?.[i]] ? settings.inputs[i] : ['kb1', 'kb2', 'kb3', 'kb4'][i]);
 let state = 'menu', paused = false, countdown = 0, overReady = false, matchTime = 0, matchKills = settings.kills;
 const menuEl = document.getElementById('menu'), pauseEl = document.getElementById('pause'), overEl = document.getElementById('over');
@@ -2300,7 +2500,7 @@ const pauseOpen = () => !pauseEl.classList.contains('hidden');
 // keep humans + remote players + AI within the 8 colours / spawn points, and never start a match alone
 function fixCounts() {
   const remote = NET.host ? NET.livePeers().length : 0;
-  const minBots = settings.humans + remote >= 2 && !(settings.mode === 'teams' && settings.teams === 'players') ? 0 : 1;
+  const minBots = settings.humans + remote >= 2 && !(sided(settings.mode) && settings.teams === 'players') ? 0 : 1;
   settings.bots = clamp(settings.bots, Math.min(minBots, MAX_TANKS - settings.humans - remote), Math.max(0, MAX_TANKS - settings.humans - remote));
 }
 function seg(id, values, key, fmt = v => v) {
@@ -2318,10 +2518,12 @@ function renderMenu() {
   const T = { summer: 'Summer', winter: 'Winter', desert: 'Desert', evening: 'Evening', random: 'Random' };
   seg('optMap', [...MAPS, 'random'], 'map', v => T[v]);
   seg('optSize', Object.keys(SIZES), 'size', v => SIZES[v].label);
-  seg('optMode', ['ffa', 'teams', 'waves'], 'mode', v => ({ ffa: 'All against all', teams: 'Teams', waves: 'Waves' })[v]);
+  seg('optWeather', [...LOOK.WEATHER, 'random'], 'weather', v => v === 'rain' ? ({ winter: 'Snowstorm', desert: 'Sandstorm' })[settings.map] || 'Rain' : cap(v));
+  seg('optMode', ['ffa', 'teams', 'capture', 'waves'], 'mode', v => ({ ffa: 'All against all', teams: 'Teams', capture: 'Villages', waves: 'Waves' })[v]);
+  seg('optPoints', [100, 200, 400], 'points');
   seg('optSkill', ['easy', 'medium', 'hard'], 'skill', cap);
   seg('optTeams', ['players', 'mixed'], 'teams', v => v === 'players' ? 'Players against computer' : 'Mixed');
-  document.getElementById('modeNote').textContent = { ffa: '', teams: 'No harm to friends. The team that has the kills first wins.', waves: 'Together against more and more enemies; every fifth wave brings a boss. You share the lives.' }[settings.mode];
+  document.getElementById('modeNote').textContent = { ffa: '', teams: 'No harm to friends. The team that has the kills first wins.', capture: 'Two teams, three villages. Stay near a flag to take the village. Every village you hold brings points, a destroyed enemy brings 3.', waves: 'Together against more and more enemies; every fifth wave brings a boss. You share the lives.' }[settings.mode];
   seg('optHumans', [1, 2, 3, 4], 'humans');
   seg('optBots', [0, 1, 2, 3, 4, 5, 6, 7], 'bots');
   seg('optKills', [3, 5, 10, 20], 'kills');
@@ -2337,8 +2539,8 @@ function renderMenu() {
   setQuality(settings.quality);
   const localN = guest ? 1 : settings.humans;
   const wave = settings.mode === 'waves', show = (id, on) => { document.getElementById(id).parentElement.style.display = on ? '' : 'none'; };
-  for (const id of ['optMap', 'optSize', 'optMode', 'optSkill', 'optHumans']) show(id, !guest);
-  show('optBots', !guest && !wave); show('optKills', !guest && !wave); show('optTeams', !guest && settings.mode === 'teams'); document.getElementById('modeNote').style.display = guest ? 'none' : '';
+  for (const id of ['optMap', 'optSize', 'optWeather', 'optMode', 'optSkill', 'optHumans']) show(id, !guest);
+  show('optBots', !guest && !wave); show('optKills', !guest && !wave && settings.mode !== 'capture'); show('optPoints', !guest && settings.mode === 'capture'); show('optTeams', !guest && sided(settings.mode)); document.getElementById('modeNote').style.display = guest ? 'none' : '';
   if (state === 'menu' && !guest && settings.map !== 'random' && menuMap !== settings.map) { menuMap = settings.map; saveSettings(); setTimeout(() => { if (state === 'menu') showMenu(); }, 30); }
   const splitEl = document.getElementById('splitOpt');
   splitEl.style.display = guest ? 'none' : ''; splitEl.style.opacity = settings.humans === 2 ? 1 : .35;
@@ -2347,22 +2549,24 @@ function renderMenu() {
   const cards = document.getElementById('cards'); cards.innerHTML = '';
   const ok = padKeys.first('ok') || padKeys.first('fire'), leave = padKeys.first('leave'), pk = id => padKeys.name(id) || '–';
   for (let i = 0; i < localN; i++) {
-    const col = COLORS[settings.mode === 'teams' && !guest ? (settings.teams === 'players' ? TEAMS[0].colors[i] : TEAMS[i % 2].colors[i >> 1]) : i], id = settings.inputs[i];
+    const col = COLORS[sided(settings.mode) && !guest ? (settings.teams === 'players' ? TEAMS[0].colors[i] : TEAMS[i % 2].colors[i >> 1]) : i], id = settings.inputs[i];
     const d = document.createElement('div'); d.className = 'card'; d.style.setProperty('--c', guest ? 'var(--acc)' : col.css);
     const ks = KEYSETS[id];
     const k = list => list.map(c => c ? `<kbd>${keyLabel(c).replace(/[&<>]/g, m => `&#${m.charCodeAt(0)};`)}</kbd>` : '–').join(' / ') || '–';
     const pn = Pads.name(i);
     const drive = ks.touch ? '' : `Drive ${k([ks.up[0], ks.left[0], ks.down[0], ks.right[0]]).replaceAll(' / ', ' ')}<br>`;
-    const keysTxt = ks.touch ? 'Left thumb drives, right thumb aims.<br>FIRE, SIGHT, VIEW and pause are on the screen.'
+    const keysTxt = ks.touch ? 'Left thumb drives, right thumb aims.<br>All buttons are on the screen.'
       : drive + (ks.mouse ? `Aim with the <b>mouse</b> (click the view first)<br>Fire <kbd>LMB</kbd> / ${k(ks.fire)}<br>Sight <kbd>RMB</kbd> / ${k(ks.zoom)}`
-        : `Turret ${k(ks.tl)} ${k(ks.tr)} · Gun ${k(ks.eu)} ${k(ks.ed)}<br>Fire ${k(ks.fire)}<br>Sight ${k(ks.zoom)}`) + ` · View ${k(ks.view)}`;
+        : `Turret ${k(ks.tl)} ${k(ks.tr)} · Gun ${k(ks.eu)} ${k(ks.ed)}<br>Fire ${k(ks.fire)}<br>Sight ${k(ks.zoom)}`) + ` · View ${k(ks.view)}<br>Shells ${k(ks.ammo)} · Crate item ${k(ks.item)} · Map ${k(ks.map)}`;
     d.innerHTML = `<h3>${guest ? 'YOUR TANK' : `P${i + 1} · ${col.name}`}</h3>
       <div class="pad ${pn ? 'on' : ''}">🎮 ${pn ? `${pn}${leave ? ` <span>· ${leave} leaves</span>` : ''}` : `Press <b>${ok}</b> on a controller to join`}</div>
-      ${pn ? `<div class="keys">Left stick drives · right stick aims<br>Fire ${pk('fire')} · Sight ${pk('zoom')} · View ${pk('view')}</div>` : ''}
+      ${pn ? `<div class="keys">Left stick drives · right stick aims<br>Fire ${pk('fire')} · Sight ${pk('zoom')} · View ${pk('view')}<br>Shells ${pk('ammo')} · Crate item ${pk('item')} · Map ${pk('map')}</div>` : ''}
+      <label class="kbl">Tank</label><select data-kind>${PLAY_KINDS.map(x => `<option value="${x}" ${x === settings.kinds[i] ? 'selected' : ''}>${KIND_TEXT[x]}</option>`).join('')}</select>
       <label class="kbl">${pn ? 'Or play with' : 'Play with'}</label>
-      <select>${INPUTS.map(x => `<option value="${x}" ${x === id ? 'selected' : ''}>${inputLabel(x)}</option>`).join('')}</select>
+      <select data-input>${INPUTS.map(x => `<option value="${x}" ${x === id ? 'selected' : ''}>${inputLabel(x)}</option>`).join('')}</select>
       <div class="keys">${keysTxt}</div>`;
-    d.querySelector('select').onchange = e => { settings.inputs[i] = e.target.value; renderMenu(); };
+    d.querySelector('[data-kind]').onchange = e => { settings.kinds[i] = e.target.value; if (guest) sendKind(); saveSettings(); };
+    d.querySelector('[data-input]').onchange = e => { settings.inputs[i] = e.target.value; renderMenu(); };
     cards.appendChild(d);
   }
   const box = document.getElementById('padList'), was = box.innerHTML, now = padKeys.html(); if (was !== now) box.innerHTML = now;
@@ -2427,7 +2631,7 @@ function showMenu() {
   if (NET.inGame) NET.broadcast({ t: 'menu' });
   NET.inGame = false; NET.cm = false; NET.me = null;
   if (document.pointerLockElement) document.exitPointerLock();
-  state = 'menu'; paused = false; Sfx.hush = false; Sfx.level(); window.tankMusic?.('lobby', 1);
+  state = 'menu'; paused = false; Sfx.hush = false; Sfx.level(); Sfx.weather(null); window.tankMusic?.('lobby', 1);
   overEl.classList.add('hidden'); pauseEl.classList.add('hidden'); menuEl.classList.remove('hidden');
   for (const t of tanks) t.dispose();
   tanks = []; humans = []; clearShells(); clearDebris(); smokeP.clear(); glowP.clear(); killFeed = [];
@@ -2449,10 +2653,15 @@ function resetMatchScene() {
 }
 // big map: where on it does this match begin? One place for everybody, or one for each team, not far from each other
 function startPlaces() {
-  const far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z), inner = spawns.filter(s => Math.max(Math.abs(s.x), Math.abs(s.z)) < ARENA * .8), c = (inner.length ? inner : spawns)[Math.random() * (inner.length || spawns.length) | 0];
+  const far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z), inner = spawns.filter(s => Math.max(Math.abs(s.x), Math.abs(s.z)) < ARENA * .8); let c = (inner.length ? inner : spawns)[Math.random() * (inner.length || spawns.length) | 0];
   const nearest = [...spawns].sort((a, b) => far(a, c) - far(b, c));
   if (mode === 'ffa') { const l = nearest.slice(0, tanks.length), m = { x: l.reduce((s, p) => s + p.x, 0) / l.length, z: l.reduce((s, p) => s + p.z, 0) / l.length }; l.sort(() => Math.random() - .5); tanks.forEach((t, i) => t.spawn({ ...l[i], look: m })); return; }
-  const other = nearest.find(s => far(s, c) > 240) || nearest[1] || c, used = [0, 0], dir = Math.atan2(other.x - c.x, other.z - c.z);
+  let other = nearest.find(s => far(s, c) > 240) || nearest[1] || c;
+  if (mode === 'capture') {       // the teams start on two sides of the villages
+    const m = { x: CAP.pts.reduce((s, p) => s + p.x, 0) / 3, z: CAP.pts.reduce((s, p) => s + p.z, 0) / 3 }, R = Math.max(...CAP.pts.map(p => far(p, m))) + 90, l = spawns.filter(s => far(s, m) < R + 260 && CAP.pts.every(p => far(p, s) > 120)); let b = [-1e9];
+    for (const p of l) for (const q of l) { const near = w => Math.min(...CAP.pts.map(z => far(z, w))), v = far(p, q) - 2 * Math.abs(near(p) - near(q)) - .6 * (near(p) + near(q)); if (v > b[0]) b = [v, p, q]; } if (b[1]) { c = b[1]; other = b[2]; }
+  }
+  const used = [0, 0], dir = Math.atan2(other.x - c.x, other.z - c.z);
   for (const t of tanks) {
     if (t.waveFoe) { t.setOut(true); continue; }
     const k = used[t.team ? 1 : 0]++, S = t.team ? other : c, L = t.team ? c : other, off = [-4.5, 4.5, -13.5, 13.5, -22, 22, -4.5, 4.5][k], back = k > 5 ? 11 : 0;     // side by side
@@ -2474,18 +2683,20 @@ function startMatch() {
   resetMatchScene();
   const seed = (Math.random() * 1e9) | 0;
   mode = settings.mode; skill = settings.skill; const map = mapOf();
-  buildWorld(seed, map, settings.size);
+  const wx = LOOK.WEATHER.includes(settings.weather) ? settings.weather : LOOK.WEATHER[Math.random() * LOOK.WEATHER.length | 0];
+  buildWorld(seed, map, settings.size, wx);
   const remotes = NET.host ? NET.openPeers() : [];
   fixCounts();
   let slot = 0;
-  const people = settings.humans + remotes.length, needed = people < 2 || (mode === 'teams' && settings.teams === 'players') ? 1 : 0;
+  const people = settings.humans + remotes.length, needed = people < 2 || (sided(mode) && settings.teams === 'players') ? 1 : 0;
   const bots = mode === 'waves' ? MAX_TANKS - people : Math.max(needed, Math.min(settings.bots, MAX_TANKS - people)), S = sides(people + bots, i => i >= people);
   const make = bot => new Tank(slot, bot, ...S[slot++]);
-  for (let i = 0; i < settings.humans; i++) { const t = make(false); t.input = settings.inputs[i]; t.padIndex = i; t.view = settings.view; t.behind = t.view === 'behind' ? 1 : 0; tanks.push(t); }
-  for (const p of remotes) { const t = make(false); t.remote = p; p.tank = t; p.input = null; p.fireLatch = false; tanks.push(t); }
-  for (let i = 0; i < bots; i++) { const t = make(true); t.waveFoe = mode === 'waves'; tanks.push(t); }
+  for (let i = 0; i < settings.humans; i++) { const t = make(false); t.input = settings.inputs[i]; t.padIndex = i; t.view = settings.view; t.behind = t.view === 'behind' ? 1 : 0; t.setKind(settings.kinds[i]); tanks.push(t); }
+  for (const p of remotes) { const t = make(false); t.remote = p; p.tank = t; p.input = null; p.fireLatch = false; t.setKind(p.kind); tanks.push(t); }
+  for (let i = 0; i < bots; i++) { const t = make(true); t.waveFoe = mode === 'waves'; if (!t.waveFoe && skill !== 'easy') { const r = Math.random(); t.setKind(r < .25 ? 'scout' : r < .5 ? 'heavy' : 'tank'); } tanks.push(t); }
   Object.assign(W, { n: 0, left: 0, lives: 2 + people, rest: .1, queue: [], gap: 0 });
   humans = tanks.filter(t => t.local);
+  if (mode === 'capture') setCapture(choosePlaces(), settings.points);
   if (BIG) startPlaces(); else {
   const order = spawns.map((s, i) => i).sort(() => Math.random() - .5);
   // spread players: use every other spawn first
@@ -2499,7 +2710,7 @@ function startMatch() {
   layoutViews();
   humans.forEach(h => { h.engine = Sfx.engine(h.viewPan); });
   matchKills = settings.kills;
-  window.tankMusic?.('battle', 1); Sfx.hush = false; Sfx.level();
+  window.tankMusic?.('battle', 1); Sfx.hush = false; Sfx.level(); Sfx.weather(TH.raining ? 'rain' : TH.storm ? 'storm' : null);
   state = 'play'; paused = false; countdown = 3.4 + (remotes.length && BIG ? 3 : 0); matchTime = 0; overReady = false;       // guests build the map too
   NET.inGame = remotes.length > 0;
   if (NET.inGame) netSendStart(seed, map, sizeOn);
@@ -2511,7 +2722,8 @@ function endMatch(winner) {
   setTimeout(() => { overReady = true; }, 2500);
   const sorted = [...tanks].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   const w = document.getElementById('winner'), sub = document.getElementById('overSub'); sub.textContent = 'Match over';
-  if (mode === 'waves') {
+  if (mode === 'capture') { const T = TEAMS[winner.team]; w.textContent = `${T.name} WINS`; w.style.color = T.css; sub.textContent = CAP.score.map(Math.floor).join(' : '); }
+  else if (mode === 'waves') {
     let best = 0; try { best = +localStorage.getItem('ironclad.v4.best.' + skill) || 0; if (W.n > best) localStorage.setItem('ironclad.v4.best.' + skill, W.n); } catch (e) { }
     w.textContent = `WAVE ${W.n}`; w.style.color = '#ffd34d'; sub.textContent = W.n > best ? 'New record!' : `You held until this wave · record: ${best}`;
   } else if (mode === 'teams') { const T = TEAMS[winner.team]; w.textContent = `${T.name} WINS`; w.style.color = T.css; sub.textContent = `${teamKills(0)} : ${teamKills(1)}`; }
@@ -2595,11 +2807,11 @@ const Sig = {
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && cands.length && !cands.some(c => c.addr === ip)) cands.unshift({ addr: ip, port: cands[0].port });
     if (!cands.length) throw new Error('No network address found — is this PC connected to a network?');
     const enc = c => { const u = c.addr.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.local$/i); return (u ? '~' + Sig.b64e(Sig.hex2b(u[1].replace(/-/g, ''))) : c.addr) + ':' + c.port; };
-    return ['IA3' + kind, ufrag, pwd, Sig.b64e(Sig.hex2b(fp.replace(/:/g, ''))), ...cands.slice(0, 4).map(enc)].join(',');
+    return ['IA4' + kind, ufrag, pwd, Sig.b64e(Sig.hex2b(fp.replace(/:/g, ''))), ...cands.slice(0, 4).map(enc)].join(',');
   },
   unpack(code) {
     const f = String(code).replace(/\s+/g, '').split(',');
-    if (f.length < 5 || !/^IA3[OA]$/.test(f[0])) throw new Error("That is not a code from this version of Ironclad Arena.");
+    if (f.length < 5 || !/^IA4[OA]$/.test(f[0])) throw new Error("That is not a code from this version of Ironclad Arena.");
     const kind = f[0][3], [ufrag, pwd, fpb] = f.slice(1, 4);
     let fp;
     try { fp = Sig.b2hex(Sig.b64d(fpb)).toUpperCase().match(/../g).join(':'); } catch (e) { throw new Error('The code is damaged — copy it again.'); }
@@ -2630,7 +2842,8 @@ async function hostInvite() {
   dc.onclose = () => peerLost(peer);
   dc.onmessage = e => {
     const m = parseMsg(e.data);
-    if (m && m.t === 'in' && Array.isArray(m.c)) { peer.input = m.c; peer.inputT = performance.now(); if (m.c[4]) peer.fireLatch = true; }
+    if (m && m.t === 'in' && Array.isArray(m.c)) { peer.input = m.c; peer.inputT = performance.now(); if (m.c[4]) peer.fireLatch = true; if (m.c[6] & 4) peer.itemLatch = true; }
+    if (m && m.t === 'hi') { peer.kind = PLAY_KINDS.includes(m.kind) ? m.kind : 'tank'; }
   };
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed' && peer.state === 'connecting') { peer.state = 'failed'; peer.err = 'Could not reach the other PC (different subnet or firewall? try the LAN IP field).'; renderLan(); }
@@ -2672,7 +2885,7 @@ function remoteInput(t) {
   if (!p || !p.input || performance.now() - p.inputT > 500) { if (p) p.fireLatch = false; return c; }
   const a = p.input, n = (v, lo, hi) => Number.isFinite(v) ? clamp(v, lo, hi) : 0;
   c.throttle = n(a[0], -1, 1); c.steer = n(a[1], -1, 1); c.turret = n(a[2], -1, 1); c.pitch = n(a[3], -1, 1);
-  c.fire = !!a[4] || p.fireLatch; c.zoom = !!a[5]; c.center = !!a[6];
+  c.fire = !!a[4] || p.fireLatch; c.zoom = !!a[5]; c.center = !!(a[6] & 1); c.ammo = a[6] & 2 ? 1 : 0; c.item = !!p.itemLatch; p.itemLatch = false;
   if (Number.isFinite(a[7]) && Number.isFinite(a[8])) { c.aimYaw = n(a[7], -1e4, 1e4); c.aimPitch = n(a[8], -.17, .42); }
   p.fireLatch = false;
   return c;
@@ -2683,14 +2896,14 @@ function makeSnap() {
     t: 's', tm: r3(performance.now() / 1000), c: r2(countdown),
     tk: tanks.map(t => [t.slot, t.life, r2(t.pos.x), r2(t.pos.y), r2(t.pos.z), r3(t.yaw), r3(t.pitch), r3(t.roll), r2(t.speed), r3(t.yawVel),
       r3(t.turretYaw), r3(t.elev), r3(t.sightPitch), Math.max(0, Math.round(t.hp)), t.kills, t.deaths, r2(t.invuln), r2(t.rapid), r2(t.reload),
-      r2(Math.min(t.respawnT, 999)), r2(t.shake), r2(t.zoom), t.out ? 1 : 0]), w: mode === 'waves' ? [W.n, W.left, W.lives, r2(Math.max(0, W.rest))] : 0,
+      r2(Math.min(t.respawnT, 999)), r2(t.shake), r2(t.zoom), t.out ? 1 : 0, t.ammo, t.item ? ITEM_IDS.indexOf(t.item.k) + 1 : 0, t.item ? t.item.n : 0]), cp: mode === 'capture' ? [CAP.pts.map(p => [r2(p.val), p.own]), CAP.score.map(r2)] : 0, w: mode === 'waves' ? [W.n, W.left, W.lives, r2(Math.max(0, W.rest))] : 0,
     pk: gone(pickups, p => !p.active), br: gone(barrels, b => !b.alive),
   };
 }
 function netSendStart(seed, map, size) {
   NET.evq = []; NET.snapT = 1 / 30;
-  const s0 = makeSnap(), roster = tanks.map(t => [t.slot, t.isBot ? 1 : 0, t.team, t.ci, t.waveFoe ? 1 : 0]);
-  for (const p of NET.openPeers()) if (p.tank) try { p.dc.send(JSON.stringify({ t: 'start', seed, map, size, mode, skill, kills: matchKills, you: p.tank.slot, roster, s0 })); } catch (e) { }
+  const s0 = makeSnap(), roster = tanks.map(t => [t.slot, t.isBot ? 1 : 0, t.team, t.ci, t.waveFoe ? 1 : 0, t.kind]);
+  for (const p of NET.openPeers()) if (p.tank) try { p.dc.send(JSON.stringify({ t: 'start', seed, map, size, weather: weatherOn, cap: mode === 'capture' ? [CAP.pts.map(p => ({ x: p.x, z: p.z, name: p.name })), CAP.goal] : 0, mode, skill, kills: matchKills, you: p.tank.slot, roster, s0 })); } catch (e) { }
 }
 function netHostTick(dt) {
   if (!NET.inGame) return;
@@ -2715,7 +2928,7 @@ async function guestJoin() {
     const pc = conn.pc = new RTCPeerConnection({ iceServers: [] });
     pc.ondatachannel = e => {
       const dc = conn.dc = e.channel;
-      dc.onopen = () => { if (NET.conn !== conn) return; conn.state = 'open'; conn.err = ''; Sfx.ui(0, true); renderMenu(); };
+      dc.onopen = () => { if (NET.conn !== conn) return; conn.state = 'open'; conn.err = ''; sendKind(); Sfx.ui(0, true); renderMenu(); };
       dc.onclose = () => clientLost(conn);
       dc.onmessage = ev => { if (NET.conn === conn) { const m = parseMsg(ev.data); if (m) clientMsg(m); } };
     };
@@ -2753,10 +2966,11 @@ function clientStart(m) {
   Sfx.init();
   document.activeElement?.blur?.();
   resetMatchScene();
-  mode = ['ffa', 'teams', 'waves'].includes(m.mode) ? m.mode : 'ffa'; skill = SKILL[m.skill] ? m.skill : 'medium';
-  buildWorld(m.seed | 0, MAPS.includes(m.map) ? m.map : 'summer', SIZES[m.size] ? m.size : 'small');
+  mode = ['ffa', 'teams', 'waves', 'capture'].includes(m.mode) ? m.mode : 'ffa'; skill = SKILL[m.skill] ? m.skill : 'medium';
+  buildWorld(m.seed | 0, MAPS.includes(m.map) ? m.map : 'summer', SIZES[m.size] ? m.size : 'small', LOOK.WEATHER.includes(m.weather) ? m.weather : 'clear');
+  if (mode === 'capture' && Array.isArray(m.cap)) setCapture(m.cap[0].slice(0, 3).map(p => ({ x: +p.x, z: +p.z, name: String(p.name || '').replace(/[^\w ]/g, '') })), +m.cap[1] || 200);
   matchKills = m.kills;
-  tanks = m.roster.map(([slot, bot, team, ci, foe]) => { const t = new Tank(slot, !!bot, team === 0 || team === 1 ? team : null, ci | 0); t.ghost = true; t.waveFoe = !!foe; if (foe) t.setOut(true); return t; });
+  tanks = m.roster.map(([slot, bot, team, ci, foe, kind]) => { const t = new Tank(slot, !!bot, team === 0 || team === 1 ? team : null, ci | 0); t.ghost = true; t.waveFoe = !!foe; t.setKind(kind); if (foe) t.setOut(true); return t; });
   const me = NET.me = tanks.find(t => t.slot === m.you) || tanks[0];
   me.padIndex = 0; me.input = settings.inputs[0]; me.view = settings.view; me.behind = me.view === 'behind' ? 1 : 0;
   humans = [me]; layoutViews();
@@ -2765,7 +2979,7 @@ function clientStart(m) {
   netSnap(m.s0, true);
   netInterp();
   for (const t of tanks) t.netVisual(0, null);
-  window.tankMusic?.('battle', 1); Sfx.hush = false; Sfx.level();
+  window.tankMusic?.('battle', 1); Sfx.hush = false; Sfx.level(); Sfx.weather(TH.raining ? 'rain' : TH.storm ? 'storm' : null);
   state = 'play'; paused = false; overReady = false; matchTime = 0;
 }
 function netSnap(s, first) {
@@ -2786,8 +3000,9 @@ function netSnap(s, first) {
     if (t === NET.me && t.reload > .05 && r[18] === 0 && t.alive) Sfx.reloadClick(0);
     t.reload = r[18]; t.respawnT = r[19];
     if (r[20] > t.shake) t.shake = r[20];
-    if (t !== NET.me) t.zoom = r[21];
+    if (t !== NET.me) t.zoom = r[21]; t.ammo = r[23] ? 1 : 0; t.item = r[24] ? { k: ITEM_IDS[r[24] - 1], n: r[25] } : null;
   }
+  if (Array.isArray(s.cp) && s.cp[0].length === CAP.pts.length) { CAP.pts.forEach((p, i) => { p.val = +s.cp[0][i][0]; p.own = +s.cp[0][i][1]; }); CAP.score = s.cp[1].map(Number); }
   if (Array.isArray(s.w)) [W.n, W.left, W.lives, W.rest] = s.w.map(Number);
   const off2 = l => new Set(Array.isArray(l) ? l : []), pk = off2(s.pk), br = off2(s.br);
   pickups.forEach((p, i) => { const a = !pk.has(i); if (a !== p.active) { p.active = a; p.mesh.visible = a; } });
@@ -2822,12 +3037,16 @@ function clientEvent(e) {
     case 'f': {   // shot fired
       const t = T(e[1]); if (!t) break;
       const p = V(e[2], e[3], e[4]), v = V(e[5], e[6], e[7]), d = v.clone().normalize();
-      spawnShell(t, p.clone().addScaledVector(d, .3), v);
+      spawnShell(t, p.clone().addScaledVector(d, .3), v, !!e[8]);
       fxMuzzle(p, d, t); t.recoil = 1; t.rockVel -= Math.cos(t.turretYaw);
       if (t === me) { t.shake = Math.max(t.shake, .5); rumbleTank(t, .45, .7, 140); }
       Sfx.shot(p, t); break;
     }
-    case 'i': impactFx(String(e[1]), V(e[2], e[3], e[4]), T(e[5])); break;
+    case 'i': impactFx(String(e[1]), V(e[2], e[3], e[4]), T(e[5]), !!e[6]); break;
+    case 'mi': layMine(+e[1], +e[2] || 0, +e[3] || 0, T(e[4]) || me); break;
+    case 'mx': { const m = mines.find(q => q.id === e[1]); if (m) blowMine(m); break; }
+    case 'sm': addSmoke(+e[1] || 0, +e[2] || 0); break;
+    case 'as': addStrike(+e[1] || 0, +e[2] || 0, +e[3] || 0, T(e[4])); break;
     case 't': { const o = BIG ? treeOf(e[1]) : trees[e[1]]; if (o) knockTree(o, +e[2] || 0, +e[3] || 0); break; }
     case 'b': { const o = barrels[e[1]]; if (o && o.alive) barrelFx(o, T(e[2])); break; }
     case 'd': { const t = T(e[1]); if (t && t === me) hurtFx(t, +e[2] || 0, e[3] == null ? null : { x: +e[3], z: +e[4] }); break; }
@@ -2845,11 +3064,11 @@ function clientEvent(e) {
 }
 function netSendInput(c) {
   const dc = NET.conn && NET.conn.dc; if (!dc || dc.readyState !== 'open') return;
-  NET.fireHeld = NET.fireHeld || c.fire;
+  NET.fireHeld = NET.fireHeld || c.fire; NET.itemHeld = NET.itemHeld || c.item;
   const now = performance.now(); if (now - NET.inT < 14) return; NET.inT = now;
-  const a = [r2(c.throttle), r2(c.steer), r2(c.turret), r2(c.pitch || 0), NET.fireHeld ? 1 : 0, c.zoom ? 1 : 0, c.center ? 1 : 0];
+  const a = [r2(c.throttle), r2(c.steer), r2(c.turret), r2(c.pitch || 0), NET.fireHeld ? 1 : 0, c.zoom ? 1 : 0, (c.center ? 1 : 0) + (c.ammo ? 2 : 0) + (NET.itemHeld ? 4 : 0)];
   if (c.aimYaw != null) a.push(r3(c.aimYaw), r3(c.aimPitch));
-  NET.fireHeld = false;
+  NET.fireHeld = NET.itemHeld = false;
   try { dc.send(JSON.stringify({ t: 'in', c: a })); } catch (e) { }
 }
 // guest frame: send controls, place every tank from the host's snapshots, run local-only effects
@@ -2905,7 +3124,7 @@ function renderLan() {
           <div class="step">1 · Send this invite code to the other player</div>
           <div class="code"><input readonly value="${esc(p.code)}" data-act="sel"><button class="btn" data-act="copy">Copy</button></div>
           <div class="step">2 · Paste the reply code they send back</div>
-          <div class="code"><input data-act="reply" placeholder="Reply code (starts with IA3A)" value="${esc(p.reply)}"><button class="btn pri" data-act="accept">Connect</button><button class="btn" data-act="kick">Cancel</button></div>`;
+          <div class="code"><input data-act="reply" placeholder="Reply code (starts with IA4A)" value="${esc(p.reply)}"><button class="btn pri" data-act="accept">Connect</button><button class="btn" data-act="kick">Cancel</button></div>`;
         if (p.err) h += `<div class="hint err">${esc(p.err)}</div>`;
       }
       h += `</div>`;
@@ -2918,7 +3137,7 @@ function renderLan() {
     else {
       h += `<div class="hint">Join a match hosted on another PC: ask the host for an invite code, paste it here, then send your reply code back to the host.</div>
         <div class="step">1 · Paste the host's invite code</div>
-        <div class="code"><input data-act="join" placeholder="Invite code (starts with IA3O)" value="${esc(NET.joinDraft)}"><button class="btn pri" data-act="answer">Create reply</button></div>`;
+        <div class="code"><input data-act="join" placeholder="Invite code (starts with IA4O)" value="${esc(NET.joinDraft)}"><button class="btn pri" data-act="answer">Create reply</button></div>`;
       if (c && c.state === 'answering') h += `<div class="hint wait">Preparing reply code…</div>`;
       if (c && c.state === 'reply') h += `<div class="step">2 · Send this reply code back to the host</div><div class="code"><input readonly value="${esc(c.code)}" data-act="sel"><button class="btn" data-act="copy">Copy</button></div><div class="hint wait">Waiting for the host to connect…</div>`;
       if (c && c.err) h += `<div class="hint err">${esc(c.err)}</div>`;
@@ -3029,7 +3248,7 @@ function drawPlayerHUD(t, v) {
     // labels over other tanks
     for (const o of tanks) {
       if (o === t || !o.alive) continue;
-      const c = o.center, d = c.distanceTo(cam.position); if (d > 330) continue;
+      const c = o.center, d = c.distanceTo(cam.position); if (d > Math.min(330, sight)) continue;
       const head = _v2.copy(c); head.y += 3.2;
       const sp = project(cam, v, head); if (!sp) continue;
       if (sp.x < v.x - 50 || sp.x > v.x + v.w + 50 || sp.y < v.y - 20 || sp.y > v.y + v.h) continue;
@@ -3161,7 +3380,7 @@ function drawPlayerHUD(t, v) {
     const rTxt = t.reload > 0 ? 'LOADING' : 'READY'; txt(g, t.rapid > 0 ? `RAPID ${Math.ceil(t.rapid)}s · ${rTxt}` : rTxt, hx + hpW, hy - u * 1.6, u * 1.8, t.reload > 0 ? '#ffc85a' : GREEN, 'right');
     g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(hx - 2, hy + u * 3, hpW + 4, u * .8 + 4);
     g.fillStyle = t.reload > 0 ? '#ffc85a' : GREEN; g.fillRect(hx, hy + u * 3 + 2, hpW * rk, u * .8);
-    if (t.invuln > 0) txt(g, 'DEPLOYMENT SHIELD', cx, hy - u * 5, u * 1.8, '#9fd8ff', 'center');
+    if (t.invuln > 0) txt(g, 'DEPLOYMENT SHIELD', cx, hy - u * 10, u * 1.8, '#9fd8ff', 'center');
 
     // radar (bottom-right)
     const thumbs = KEYSETS[t.input]?.touch, RR = u * 9, rx = v.x + v.w - RR - u * 4, ry = thumbs ? v.y + RR + u * 4 : v.y + v.h - RR - u * 4, RANGE = BIG ? 400 : 160;
@@ -3175,7 +3394,7 @@ function drawPlayerHUD(t, v) {
       const rel = wrap(Math.atan2(dx, dz) - t.aimYaw), r = Math.min(1, d / RANGE) * RR;
       return [rx - Math.sin(rel) * r, ry - Math.cos(rel) * r, d];
     };
-    for (const p of pickups) if (p.active) { const [x, y, d] = toRadar(p.x, p.z); if (d < RANGE) { g.fillStyle = p.type === 'repair' ? '#7dff6a' : '#ffb340'; g.fillRect(x - u * .5, y - u * .5, u, u); } }
+    for (const p of pickups) if (p.active) { const [x, y, d] = toRadar(p.x, p.z); if (d < RANGE) { g.fillStyle = PICK_CSS[p.type]; g.fillRect(x - u * .5, y - u * .5, u, u); } }
     for (const o of tanks) {
       if (o === t || o.out) continue;
       const [x, y, d] = toRadar(o.pos.x, o.pos.z);
@@ -3201,10 +3420,19 @@ function drawPlayerHUD(t, v) {
     if (state === 'play' && mode === 'waves' && W.lives <= 0) txt(g, 'No lives left. Your friends fight on.', cx, cy + u * 6.5, u * 2.4, '#ddd', 'center', 600);
     else if (state === 'play') txt(g, `Redeploying in ${Math.max(0, t.respawnT).toFixed(1)}`, cx, cy + u * 6.5, u * 2.4, '#ddd', 'center', 600);
   }
+  if (mode === 'capture') CAP.pts.forEach((p, i) => {       // the flags: where they are, whose they are, how far the taking is
+    const d = Math.hypot(p.x - t.pos.x, p.z - t.pos.z), sp = project(cam4(t), v, _v1.set(p.x, p.y + 13, p.z)), bx = cx + (i - 1) * u * 9, by = v.y + u * 12, draw = (x, y, s, text) => { g.fillStyle = 'rgba(6,10,8,.6)'; g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill(); g.strokeStyle = teamCss(p.own); g.lineWidth = s * .22; g.beginPath(); g.arc(x, y, s, 0, TAU); g.stroke(); if (Math.abs(p.val) > .02 && Math.abs(p.val) < 1) { g.strokeStyle = teamCss(p.val < 0 ? 0 : 1); g.lineWidth = s * .4; g.beginPath(); g.arc(x, y, s * 1.35, -Math.PI / 2, -Math.PI / 2 + Math.abs(p.val) * TAU); g.stroke(); } txt(g, LETTER[i], x, y + s * .06, s * 1.4, teamCss(p.own), 'center', 700); if (text) txt(g, text, x, y + s * 2.1, u * 1.7, '#e6eadf', 'center', 600); };
+    draw(bx, by, u * 2.2, d < ZONE ? 'HERE' : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`); if (sp && t.alive && d > 20) { g.globalAlpha = .85; draw(clamp(sp.x, v.x + u * 3, v.x + v.w - u * 3), Math.max(sp.y, v.y + u * 22), u * 1.5); g.globalAlpha = 1; }
+  });
+  if (t.alive && !KEYSETS[t.input]?.touch) {
+    const y = v.y + v.h - u * 13.4, it = t.item; txt(g, t.wantAmmo ? 'EXPLOSIVE SHELLS' : 'ARMOUR-PIERCING SHELLS', cx - u * 1.5, y, u * 1.8, t.wantAmmo ? '#ffb340' : '#e6eadf', 'right', 700); txt(g, it ? `${ITEMS[it.k].mark} ${ITEMS[it.k].name} × ${it.n}` : 'NO CRATE ITEM', cx + u * 1.5, y, u * 1.8, it ? ITEMS[it.k].css : 'rgba(230,234,223,.45)', 'left', 700);
+  }
+  if (t.mapMode && state === 'play') drawBigMap(t, v);
   // header: name + score
   txt(g, t.name, v.x + u * 4, v.y + u * 4.5, u * 2.8, t.color.css, 'left', 400, 'Black Ops One');
   if (NET.mirror || NET.inGame) txt(g, NET.mirror ? 'LAN · GUEST' : `LAN · HOST · ${NET.openPeers().length} REMOTE`, v.x + u * 4, v.y + u * 11.6, u * 1.6, 'rgba(200,255,160,.6)', 'left', 600);
-  if (mode === 'teams') { const y = v.y + u * 8.5; let x = v.x + u * 4; for (const [s, c] of [[teamKills(0), TEAMS[0].css], [' : ', '#e6eadf'], [teamKills(1), TEAMS[1].css]]) { txt(g, String(s), x, y, u * 3, c); x += g.measureText(String(s)).width; } txt(g, `  TO ${matchKills}`, x, y, u * 1.8, '#e6eadf', 'left', 600); }
+  if (mode === 'capture') { const y = v.y + u * 8.5; let x = v.x + u * 4; for (const [s, c] of [[Math.floor(CAP.score[0]), TEAMS[0].css], [' : ', '#e6eadf'], [Math.floor(CAP.score[1]), TEAMS[1].css]]) { txt(g, String(s), x, y, u * 3, c); x += g.measureText(String(s)).width; } txt(g, `  TO ${CAP.goal}`, x, y, u * 1.8, '#e6eadf', 'left', 600); }
+  else if (mode === 'teams') { const y = v.y + u * 8.5; let x = v.x + u * 4; for (const [s, c] of [[teamKills(0), TEAMS[0].css], [' : ', '#e6eadf'], [teamKills(1), TEAMS[1].css]]) { txt(g, String(s), x, y, u * 3, c); x += g.measureText(String(s)).width; } txt(g, `  TO ${matchKills}`, x, y, u * 1.8, '#e6eadf', 'left', 600); }
   else if (mode === 'waves') txt(g, W.rest > 0 && W.n ? `WAVE ${W.n + 1} IN ${Math.ceil(W.rest)}  ·  LIVES ${W.lives}` : `WAVE ${Math.max(1, W.n)}  ·  ${W.left} LEFT  ·  LIVES ${W.lives}`, v.x + u * 4, v.y + u * 8.3, u * 2.1, W.lives ? '#e6eadf' : '#ffb0a0', 'left', 600);
   else txt(g, `${t.kills} / ${matchKills} KILLS`, v.x + u * 4, v.y + u * 8.3, u * 2, '#e6eadf', 'left', 600);
   // kill feed
@@ -3247,6 +3475,7 @@ function drawMapHUD(v) {
   sorted.forEach((t, i) => txt(g, `${t.name}  ${t.kills}`, v.x + u * 4, v.y + u * 9 + i * u * 3, u * 2.2, t.color.css, 'left'));
   g.restore();
 }
+const cam4 = t => t.cam;
 function drawHUD() {
   hctx.setTransform(1, 0, 0, 1, 0, 0); hctx.clearRect(0, 0, hud.width, hud.height);
   if (state === 'menu') return;
@@ -3326,7 +3555,7 @@ function renderView(cam, v) {
   smokeP.mat.uniforms.uScale.value = glowP.mat.uniforms.uScale.value = scale;
   const zoom = cam.userData.tank ? Math.max(1, cam.userData.tank.zoom) : 1; cullWorld(cam, zoom);
   if (BIG && !cam.isOrthographicCamera) { if (humans.length > 1) renderer.shadowMap.needsUpdate = true; if (renderer.shadowMap.needsUpdate) aimSun(cam, zoom); } else if (!BIG) aimSun(cam, 1);
-  renderer.render(scene, cam);
+  aimBeams(cam); renderer.render(scene, cam);
 }
 let frameNo = 0, showPerf = QS.has('fps'), fpsAvg = 60, drawCalls = 0, triCount = 0;
 renderer.info.autoReset = false;
@@ -3388,7 +3617,7 @@ function frame(now) {
 const padInfo = document.getElementById('padInfo');
 function handlePads() {
   const joined = Pads.poll(state === 'menu' || state === 'play');
-  if (state === 'play' && !pauseOpen()) for (const h of humans) if (Pads.pressed(h.padIndex, BTN.X)) changeView(h);
+  if (state === 'play' && !pauseOpen()) for (const h of humans) for (const [b, a] of [[BTN.X, 'view'], [BTN.BACK, 'map'], [BTN.LB, 'ammo'], [BTN.RB, 'item']]) if (Pads.pressed(h.padIndex, b)) act(h, a);
   if (state === 'menu' && padKeys.waiting) return;
   if (state === 'menu') {
     let changed = joined.length > 0;
@@ -3425,10 +3654,10 @@ document.getElementById('build').textContent = BUILD;
 if (params.has('play')) {
   settings.humans = clamp(+params.get('play') || 2, 1, 4);
   if (params.has('bots')) settings.bots = clamp(+params.get('bots'), 0, 7);
-  for (const k of ['map', 'mode', 'skill', 'teams', 'size']) if (params.has(k)) settings[k] = params.get(k);
+  for (const k of ['map', 'mode', 'skill', 'teams', 'size', 'weather']) if (params.has(k)) settings[k] = params.get(k);
   if (params.has('split')) settings.split = params.get('split');
   startMatch();
 }
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);
-window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, get villages() { return villages; }, get roads() { return roads; }, get decks() { return decks; }, get cells() { return cells; }, get world() { return world; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, keyMap, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };
+window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, CAP, act, useItem, get mines() { return mines; }, get smokes() { return smokes; }, get strikes() { return strikes; }, get weather() { return weatherOn; }, lineOfSight, setCapture, get sight() { return sight; }, treeOf, get pickups() { return pickups.length; }, get villages() { return villages; }, get roads() { return roads; }, get decks() { return decks; }, get cells() { return cells; }, get world() { return world; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, keyMap, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };

@@ -89,4 +89,4 @@
   .note{margin:-4px 0 12px;color:var(--acc);font-size:16px} .note:empty{display:none}
   .seg{flex-wrap:wrap} .seg button{padding:7px 13px}
 
-  .keysets{margin-bottom:10px} @media (min-width:900px){.keylist{max-width:none;display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;grid-template-rows:repeat(7,auto);column-gap:44px}}
+  .keysets{margin-bottom:10px} @media (min-width:900px){.keylist{max-width:none;display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;grid-template-rows:repeat(9,auto);column-gap:44px}}

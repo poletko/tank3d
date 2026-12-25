@@ -124,6 +124,25 @@ export function groundTextures(th, aniso) {
   return [grass, dirt, rock, sand].map(c => repeatTex(c, aniso));
 }
 // four kinds of ground (vertex attribute aW: grass, dirt, rock, sand) that meet along their own unevenness, not in a soft blur
+// V4: weather over every landscape. 'rain' is a snowstorm in winter and a sandstorm in the desert
+export const WEATHER = ['clear', 'rain', 'fog', 'night'];
+export function withWeather(t, name, w) {
+  const s = t.sky; if (w === 'fog') return { ...t, fog: name === 'desert' ? 0xd9c9a8 : name === 'evening' ? 0xb99a92 : 0xc3cbcf, thick: .0078, sunI: t.sunI * .4, light: .9, sky: { ...s, zenith: name === 'desert' ? 0xcbb68e : name === 'evening' ? 0x93808c : 0xaab5bc, horizon: name === 'desert' ? 0xd9c9a8 : name === 'evening' ? 0xb99a92 : 0xc3cbcf, cloud: 0xd5dadc, shade: 0xaab2b6, cover: .9, stars: 0 } };
+  if (w === 'night') return { ...t, night: 1, lamps: 1, light: .22, sun: [34, t.sun[1] + 40], sunColor: 0x9db4e8, sunI: 1.0, hemi: [0x3c4f82, 0x23262c, 1.25], fog: 0x0d1424, fogDensity: t.fogDensity * 1.5, exposure: 1, sky: { ...s, zenith: 0x050914, horizon: 0x141d33, sun: 0xb8c6ee, cloud: 0x28324c, shade: 0x0d1220, cover: Math.min(.42, s.cover), stars: 1.6 } };
+  if (w !== 'rain') return t;
+  if (name === 'desert') return { ...t, fog: 0xc99a5c, thick: .0052, sunI: t.sunI * .45, sunColor: 0xffc98a, light: .85, sky: { ...s, zenith: 0xa87a45, horizon: 0xc99a5c, cloud: 0xd0a468, shade: 0xa07443, cover: .8 }, air: { n: 3400, size: .06, color: 0xe8c48a, fall: .6, drift: 17, alpha: .7 }, storm: 1 };
+  if (name === 'winter') return { ...t, fog: 0xc2ccd6, thick: .0050, sunI: t.sunI * .4, sky: { ...s, zenith: 0x97a6b4, horizon: 0xc2ccd6, cloud: 0xd3dae1, shade: 0xa3b0bc, cover: .95 }, air: { n: 6500, size: .09, color: 0xffffff, fall: 4.6, drift: 9, alpha: .9 }, storm: 1 };
+  const k = name === 'evening'; return { ...t, fog: k ? 0x7d7580 : 0x9aa5ac, fogDensity: t.fogDensity * 1.8, sunI: t.sunI * .28, hemi: [k ? 0x8d89ab : 0xbccad6, t.hemi[1], t.hemi[2] * .95], light: .8, wet: 1, sky: { ...s, zenith: k ? 0x3c3b55 : 0x5f6d79, horizon: k ? 0x7d7580 : 0x9aa5ac, cloud: k ? 0x77707f : 0x97a2aa, shade: k ? 0x45425a : 0x5d6871, cover: 1, stars: 0 }, air: { rain: 1, n: 5200, color: k ? 0xb8b4cc : 0xd2dde6 }, raining: 1 };
+}
+// rain: short lines that fall around the camera
+function rainLines(a) {
+  const n = a.n, box = 40, p = new Float32Array(n * 6), s = new Float32Array(n * 4); for (let i = 0; i < n; i++) { const x = Math.random() * box, y = Math.random() * box, z = Math.random() * box, q = Math.random(); p.set([x, y, z, x, y, z], i * 6); s.set([q, 0, q, 1], i * 4); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 2)); const c = new THREE.Color(a.color);
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: U.uTime, uC: { value: new THREE.Vector3(c.r ** .45, c.g ** .45, c.b ** .45) } },
+    vertexShader: `attribute vec2 aS; uniform float uTime; varying float vA; void main(){ vec3 q = position; float v = 24. + aS.x * 8.; q.y -= uTime * v; q.x += uTime * 3.5; q = cameraPosition + mod(q - cameraPosition, ${box}.) - ${box / 2}.; q += aS.y * vec3(-.1, .75, 0.); vec4 e = viewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * e; float d = -e.z; vA = .34 * smoothstep(20., 8., d) * smoothstep(.4, 2., d) * (1. - aS.y * .7); }`,
+    fragmentShader: 'uniform vec3 uC; varying float vA; void main(){ gl_FragColor = vec4(uC, vA); }' });
+  const o = new THREE.LineSegments(g, m); o.frustumCulled = false; o.renderOrder = 4; return o;
+}
 export function groundMaterial(tex, bump, waterY, wet = .62, rain = 0) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97 - rain * .5, metalness: 0, bumpMap: bump, bumpScale: 1.6, envMapIntensity: .3 });
   m.onBeforeCompile = sh => {
@@ -386,6 +405,7 @@ export function stoneMaterial(tex, th) {
 
 /* ---------------------------------------------------------------- V3: snow, sand or fireflies in the air round every camera */
 export function airPoints(a) {
+  if (a.rain) return rainLines(a);
   const n = a.n, box = 46, p = new Float32Array(n * 3), s = new Float32Array(n);
   for (let i = 0; i < n; i++) { p.set([Math.random() * box, Math.random() * box, Math.random() * box], i * 3); s[i] = Math.random(); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1));

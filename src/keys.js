@@ -1,7 +1,7 @@
 // Keyboard setup: which key does what, for every keyboard layout (two players can share one keyboard).
 // Only keys in these lists reach the tanks. Saved in localStorage under `store`: { map: { layout: { action: [codes] } }, names: { code: 'Ž' } }
 export const ACTIONS = [['up', 'Forward'], ['down', 'Back'], ['left', 'Turn left'], ['right', 'Turn right'], ['tl', 'Turret left'], ['tr', 'Turret right'],
-  ['eu', 'Gun up'], ['ed', 'Gun down'], ['center', 'Turret to the front'], ['fire', 'Fire'], ['zoom', 'Gunner sight (hold)'], ['view', 'View: turret / behind']];
+  ['eu', 'Gun up'], ['ed', 'Gun down'], ['center', 'Turret to the front'], ['fire', 'Fire'], ['zoom', 'Gunner sight (hold)'], ['view', 'View: turret / behind'], ['ammo', 'Other shells'], ['item', 'Mine, smoke, air strike'], ['map', 'Map']];
 // the same for everybody at the keyboard. Quit works only while the game is paused or over, so it may share a key with a tank
 const COMMON = [['pause', 'Pause (Esc too)'], ['quit', 'Quit to menu (in pause)']], ALL = [...ACTIONS, ...COMMON];
 const IDS = ACTIONS.map(a => a[0]);
