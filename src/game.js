@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as LOOK from './look.js';
+import { keySetup } from './keys.js';
 import './pads.js';
 import { makeTouch } from './touch.js';
-const BUILD = 'v3.1.0';
+const BUILD = 'v3.2.0';
 
 /* =====================================================================
    Helpers
@@ -1859,7 +1860,9 @@ const KEYSETS = {
 };
 const INPUTS = Object.keys(KEYSETS);
 const inputLabel = id => KEYSETS[id].label;
-const GAME_KEYS = new Set(Object.values(KEYSETS).flatMap(k => [...k.up, ...k.down, ...k.left, ...k.right, ...k.tl, ...k.tr, ...k.eu, ...k.ed, ...k.fire, ...k.zoom, ...k.view]));
+// the player says which key does what (keys.js); WASD with and without mouse are not played at the same time as a rule, so they may share keys
+const keyMap = keySetup({ store: 'ironclad.keys', sets: KEYSETS, label: c => keyLabel(c), twins: (a, b) => [a, b].every(k => k === 'kb1' || k === 'kbm'), changed: () => { GAME_KEYS = keyMap.used(); renderMenu(); } });
+let GAME_KEYS = keyMap.used();
 const keys = new Set();
 let layoutMap = null;
 navigator.keyboard?.getLayoutMap?.().then(m => { layoutMap = m; renderMenu(); }).catch(() => { });
@@ -1867,18 +1870,23 @@ function keyLabel(code) {
   const sp = { Space: 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ControlRight: 'R-Ctrl', ShiftRight: 'R-Shift', ShiftLeft: 'L-Shift', Enter: 'Enter', NumpadEnter: 'Num Enter', Delete: 'Del', PageDown: 'PgDn', PageUp: 'PgUp', End: 'End', Home: 'Home', Backslash: '\\', NumpadSubtract: 'Num −', NumpadDecimal: 'Num .', NumpadAdd: 'Num +' };
   if (sp[code]) return sp[code];
   if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
-  const l = layoutMap?.get(code); if (l) return l.toUpperCase();
+  const l = keyMap.names[code] || layoutMap?.get(code); if (l) return l.toUpperCase();
   if (code.startsWith('Key')) return code.slice(3);
-  return { Comma: ',', Period: '.', Semicolon: ';', Slash: '/' }[code] || (code.startsWith('Digit') ? code.slice(5) : code);
+  return { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backquote: '`', Backspace: 'Backspace', ControlLeft: 'L-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt' }[code] || (code.startsWith('Digit') ? code.slice(5) : code);
 }
 const typing = e => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
 addEventListener('keydown', e => {
+  if (keyMap.waiting && state === 'menu') { keyMap.learn(e); keyMap.press(e); return; }
   if (typing(e)) return;
+  if (!e.repeat && keyMap.learn(e) && state === 'menu') renderMenu();
   if (state === 'play' && (GAME_KEYS.has(e.code) || e.code === 'Tab')) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
   if (padKeys.waiting) { if (e.code === 'Escape') { padKeys.cancel(); renderMenu(); } return; }
   if (state === 'play') for (const h of humans) if (KEYSETS[h.input].view.includes(e.code)) changeView(h);
+  if (state === 'play' && pauseOpen() ? keyMap.has('quit', e.code) : state === 'over' && overReady && keyMap.has('quit', e.code)) { e.preventDefault(); keys.clear(); showMenu(); return; }
+  if (state === 'play' && pauseOpen() && e.code === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePause(); return; }
+  if (state === 'play' && keyMap.has('pause', e.code)) { togglePause(); return; }
   if (e.code === 'Escape' && performance.now() - Mouse.lostAt > 400) togglePause();
   if (e.code === 'Enter' && state === 'menu' && !menuEl.classList.contains('hidden') && !NET.client) launch();
   if (e.code === 'Enter' && state === 'over' && overReady && !NET.client) launch();
@@ -1992,7 +2000,7 @@ function readInput(t) {
     c.steer = (anyKey(ks.left) ? 1 : 0) - (anyKey(ks.right) ? 1 : 0);
     c.turret = (anyKey(ks.tl) ? 1 : 0) - (anyKey(ks.tr) ? 1 : 0);
     c.pitch = (anyKey(ks.eu) ? 1 : 0) - (anyKey(ks.ed) ? 1 : 0);
-    c.fire = anyKey(ks.fire); c.zoom = anyKey(ks.zoom);
+    c.fire = anyKey(ks.fire); c.zoom = anyKey(ks.zoom); if (ks.center) c.center = anyKey(ks.center);
   }
   const g = Pads.pad(t.padIndex);
   if (g) {
@@ -2008,7 +2016,7 @@ function readInput(t) {
     c.pitch = clamp(c.pitch - Math.sign(ry) * ry * ry, -1, 1);
     c.fire = c.fire || bv(BTN.RT) > .35;
     c.zoom = c.zoom || bv(BTN.LT) > .35;
-    c.center = b(BTN.Y);
+    c.center = c.center || b(BTN.Y);
   }
   let mdx = Mouse.dx, mdy = Mouse.dy, sens = MOUSE_SENS[settings.mouse] || MOUSE_SENS.medium;
   if (ks && ks.touch) {
@@ -2135,7 +2143,7 @@ function renderMenu() {
     const col = COLORS[settings.mode === 'teams' && !guest ? (settings.teams === 'players' ? TEAMS[0].colors[i] : TEAMS[i % 2].colors[i >> 1]) : i], id = settings.inputs[i];
     const d = document.createElement('div'); d.className = 'card'; d.style.setProperty('--c', guest ? 'var(--acc)' : col.css);
     const ks = KEYSETS[id];
-    const k = list => list.map(c => `<kbd>${keyLabel(c)}</kbd>`).join(' / ');
+    const k = list => list.map(c => c ? `<kbd>${keyLabel(c).replace(/[&<>]/g, m => `&#${m.charCodeAt(0)};`)}</kbd>` : '–').join(' / ') || '–';
     const pn = Pads.name(i);
     const drive = ks.touch ? '' : `Drive ${k([ks.up[0], ks.left[0], ks.down[0], ks.right[0]]).replaceAll(' / ', ' ')}<br>`;
     const keysTxt = ks.touch ? 'Left thumb drives, right thumb aims.<br>FIRE, SIGHT, VIEW and pause are on the screen.'
@@ -2151,6 +2159,7 @@ function renderMenu() {
     cards.appendChild(d);
   }
   const box = document.getElementById('padList'), was = box.innerHTML, now = padKeys.html(); if (was !== now) box.innerHTML = now;
+  const kl = document.getElementById('keyList'), kh = keyMap.html(); if (kl.was !== kh) { kl.innerHTML = kh; kl.was = kh; }
   renderSound();
   renderLan();
   saveSettings();
@@ -2158,13 +2167,14 @@ function renderMenu() {
 // tabs, volumes, full screen
 let tab = 'match';
 function showTab(name) {
-  tab = name; padKeys.cancel();
+  tab = name; padKeys.cancel(); keyMap.cancel();
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const s of document.querySelectorAll('.tab')) s.classList.toggle('hidden', s.id !== 'tab-' + name);
 }
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { showTab(b.dataset.tab); renderMenu(); };
 document.getElementById('padList').addEventListener('click', e => { if (padKeys.click(e)) renderMenu(); });
 padKeys.onchange(() => renderMenu());
+document.getElementById('keyList').addEventListener('click', e => keyMap.click(e));
 function renderSound() {
   for (const el of document.querySelectorAll('[data-vol]')) if (document.activeElement !== el) el.value = Math.round(settings[el.dataset.vol] * 100);
 }
@@ -2304,10 +2314,11 @@ function endMatch(winner) {
     sorted.map((t, i) => `<tr><td>${i + 1}</td><td style="text-align:left;color:${t.color.css};font-weight:700">${t.name}${t === NET.me ? ' (you)' : ''}</td><td style="text-align:center">${t.kills}</td><td style="text-align:center">${t.deaths}</td></tr>`).join('');
   document.getElementById('rematchBtn').style.display = NET.mirror ? 'none' : '';
   document.getElementById('menuBtn').textContent = NET.mirror ? 'LOBBY' : 'MENU';
-  document.getElementById('overFoot').innerHTML = NET.mirror ? 'The host decides when the rematch starts — you will be pulled in automatically.' : padText('rematch', 'menu');
+  document.getElementById('overFoot').innerHTML = NET.mirror ? 'The host decides when the rematch starts — you will be pulled in automatically.' : padText('rematch', 'menu') + keyText('rematch', 'menu');
   setTimeout(() => { if (state === 'over') overEl.classList.remove('hidden'); }, 1800);
   Sfx.ui(0, true);
 }
+const keyText = (yes, no) => `<br>Keyboard: <b>Enter</b> ${yes}${keyMap.name('quit') ? ` · <b>${keyMap.name('quit')}</b> ${no}` : ''}`;
 const padText = (yes, no) => `Controller: <b>${padKeys.first('ok') || padKeys.first('fire')}</b> ${yes}${padKeys.first('leave') ? ` · <b>${padKeys.first('leave')}</b> ${no}` : ''}`;
 function togglePause() {
   if (state !== 'play') return;
@@ -2317,7 +2328,7 @@ function togglePause() {
   paused = open && !online;
   if (!online) { Sfx.hush = open; Sfx.level(); }
   document.getElementById('quitBtn').textContent = NET.mirror ? 'LEAVE TO LOBBY' : 'QUIT TO MENU';
-  document.getElementById('pauseFoot').innerHTML = padText('resume', 'quit');
+  document.getElementById('pauseFoot').innerHTML = padText('resume', 'quit') + keyText('resume', 'quit');
   document.getElementById('pauseNote').textContent = online ? 'LAN match — the battle continues while this menu is open.' : '';
   Touch.reset(); renderSound();
   if (open && document.pointerLockElement) document.exitPointerLock();
@@ -3211,4 +3222,4 @@ if (params.has('play')) {
 }
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);
-window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };
+window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, keyMap, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };

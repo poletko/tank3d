@@ -25,7 +25,7 @@
     <header>
       <h1>IRONCLAD ARENA</h1>
       <div class="sub">Tank battle for 1–4 players <span id="build"></span></div>
-      <nav id="tabs"><button data-tab="match">Match</button><button data-tab="pads">Controller</button><button data-tab="settings">Settings</button><button data-tab="lan">Network</button><button data-tab="help">Help</button></nav>
+      <nav id="tabs"><button data-tab="match">Match</button><button data-tab="keys">Keyboard</button><button data-tab="pads">Controller</button><button data-tab="settings">Settings</button><button data-tab="lan">Network</button><button data-tab="help">Help</button></nav>
     </header>
     <div class="body">
       <section class="tab" id="tab-match">
@@ -46,6 +46,7 @@
         </div>
         <div class="cards" id="cards"></div>
       </section>
+      <section class="tab" id="tab-keys"><div id="keyList"></div></section>
       <section class="tab" id="tab-pads"><div id="padList"></div></section>
       <section class="tab" id="tab-settings">
         <div class="row">
@@ -62,7 +63,7 @@
         <p><b>Damage:</b> a hit from behind does 60% more, the front armour takes 25% off. A green crate repairs you, an orange one makes you load faster for 14 seconds.</p>
         <p><b>Around you:</b> trees can be run over, red barrels explode, walls and rocks stop shells. In winter the lakes are frozen: you can drive on them, but it is slippery.</p>
         <p><b>Waves:</b> scouts are fast and weak, heavies slow and strong, a boss comes every fifth wave. After every wave you get one life more and a repair. The best wave is remembered for each difficulty.</p>
-        <p><b>Keys:</b> <kbd>Enter</kbd> starts, <kbd>Esc</kbd> pauses, <kbd>F2</kbd> shows the frame rate. Mouse + WASD: click the view, then move to aim; left button fires, right button is the gunner sight.</p>
+        <p><b>Keys:</b> <kbd>Enter</kbd> starts, <kbd>Esc</kbd> pauses; in the pause <kbd>Enter</kbd> goes on and <kbd>Q</kbd> quits to the menu; <kbd>F2</kbd> shows the frame rate. All other keys can be changed under Keyboard. Mouse + WASD: click the view, then move to aim; left button fires, right button is the gunner sight.</p>
         <p><b>Music:</b> your songs from the Tank Arena music folder. Names starting with <i>lobby</i> play here, <i>battle</i> in the match.</p>
       </section>
     </div>

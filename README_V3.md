@@ -7,3 +7,4 @@ V2 (see README_V2.md) and:
 - all of it also over the network; codes start with IA3
 - Tests: `python3 tools/test.py [--webkit] [--only] [--net] [--shots DIR]` (`tools/more.py` is the V3 part)
 - V3.1: map size 400 m, 1.2 km or 3 km (`SIZES`, `setSize`). Ground in squares with four levels of detail (`buildTerrain`), trees with a simple version for far away, grass is planted around the players (`growGrass`), shadows follow the view (`aimSun`), start and return near the fight (`startPlaces`, `Tank.spawn`)
+- V3.2: keyboard setup (`src/keys.js`, tab Keyboard) with pause and quit keys; saved in `ironclad.keys`
