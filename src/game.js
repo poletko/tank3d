@@ -4,7 +4,7 @@ import * as LOOK from './look.js';
 import { keySetup } from './keys.js';
 import './pads.js';
 import { makeTouch } from './touch.js';
-const BUILD = 'v4.0.0';
+const BUILD = 'v4.0.1';
 
 /* =====================================================================
    Helpers
@@ -71,7 +71,11 @@ const COLORS = [
 const QS = new URLSearchParams(location.search);
 const STORE = 'ironclad.v4.settings';
 // what was set in V3 is taken over once
-try { for (const [a, b] of [['ironclad.v3.settings', STORE], ['ironclad.pad', 'ironclad.v4.pad'], ['ironclad.keys', 'ironclad.v4.keys']]) if (!localStorage.getItem(b) && localStorage.getItem(a)) localStorage.setItem(b, localStorage.getItem(a)); } catch (e) { /* blocked */ }
+try { for (const [a, b] of [['ironclad.v3.settings', STORE], ['ironclad.pad', 'ironclad.v4.pad'], ['ironclad.keys', 'ironclad.v4.keys']]) if (!localStorage.getItem(b) && localStorage.getItem(a)) localStorage.setItem(b, localStorage.getItem(a));
+  const old = (k, f) => { const s = JSON.parse(localStorage.getItem(k) || 'null'); if (s?.map && f(s.map)) localStorage.setItem(k, JSON.stringify(s)); }, free = (m, v) => !Object.values(m).some(l => Array.isArray(l) && l.includes(v));      // V4.0.0 had fewer ways to open the map
+  old('ironclad.v4.pad', m => String(m.map) === '8,17' && free(m, 11) && (m.map = [11, 8, 17]));
+  old('ironclad.v4.keys', m => ['kb1', 'kbm'].filter(k => m[k] && String(m[k].map) === 'KeyT' && free(m[k], 'KeyM') && (m[k].map = ['KeyT', 'KeyM'])).length);
+} catch (e) { /* blocked */ }
 // Quality presets. Resolution additionally adapts automatically to keep the frame rate up.
 const QUALITY = {
   low:    { dprMax: 1, shadow: 1024, soft: false, grass: .3,  grassDist: 70,  lights: false, terrainShadow: false, shadowEvery: 2 },
@@ -417,7 +421,7 @@ const Sfx = {
   weather(kind) {
     if (this.wx) { const w = this.wx; this.wx = null; try { w.g.gain.setTargetAtTime(0, this.ctx.currentTime, .3); w.s.stop(this.ctx.currentTime + 1.5); } catch (e) { /* stopped already */ } }
     const c = this.ctx; if (!c || !kind) return; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; s.loop = true;
-    f.type = kind === 'rain' ? 'highpass' : 'bandpass'; f.frequency.value = kind === 'rain' ? 1900 : 420; f.Q.value = kind === 'rain' ? .4 : .9; g.gain.value = 0; g.gain.setTargetAtTime(kind === 'rain' ? .085 : .2, c.currentTime, 1.2);
+    f.type = kind === 'rain' ? 'highpass' : 'bandpass'; f.frequency.value = kind === 'rain' ? 1900 : 420; f.Q.value = kind === 'rain' ? .4 : .9; g.gain.value = 0; g.gain.setTargetAtTime(kind === 'rain' ? .022 : .06, c.currentTime, 1.2);
     s.connect(f).connect(g).connect(this.master); s.start(); this.wx = { s, g };
   },
   shot(pos, owner) {
@@ -2251,8 +2255,8 @@ class Bot {
    Input
    ===================================================================== */
 const KEYSETS = {
-  kb1: { label: 'Keyboard — WASD', up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT'] },
-  kbm: { label: 'Mouse + WASD', mouse: true, up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT'] },
+  kb1: { label: 'Keyboard — WASD', up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT', 'KeyM'] },
+  kbm: { label: 'Mouse + WASD', mouse: true, up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], tl: ['KeyQ'], tr: ['KeyE'], eu: ['KeyR'], ed: ['KeyF'], fire: ['Space'], zoom: ['ShiftLeft', 'KeyC'], view: ['KeyV'], ammo: ['KeyX'], item: ['KeyG'], map: ['KeyT', 'KeyM'] },
   kb2: { label: 'Keyboard — Arrows', up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], tl: ['Comma', 'Delete'], tr: ['Period', 'End'], eu: ['Semicolon', 'PageUp'], ed: ['Slash', 'PageDown'], fire: ['ControlRight', 'Enter'], zoom: ['ShiftRight'], view: ['Backslash', 'Home'], ammo: ['BracketLeft'], item: ['BracketRight'], map: ['Quote'] },
   kb3: { label: 'Keyboard — IJKL', up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], tl: ['KeyU'], tr: ['KeyO'], eu: ['Digit8'], ed: ['KeyM'], fire: ['KeyH', 'KeyP'], zoom: ['KeyN'], view: ['KeyY'], ammo: ['KeyB'], item: ['Digit7'], map: ['Digit9'] },
   kb4: { label: 'Keyboard — Numpad', up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], tl: ['Numpad7'], tr: ['Numpad9'], eu: ['NumpadAdd'], ed: ['NumpadSubtract'], fire: ['Numpad0', 'NumpadEnter'], zoom: ['NumpadDecimal', 'Numpad1'], view: ['Numpad3'], ammo: ['Numpad2'], item: ['NumpadMultiply'], map: ['NumpadDivide'] },
@@ -2284,6 +2288,8 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (padKeys.waiting) { if (e.code === 'Escape') { padKeys.cancel(); renderMenu(); } return; }
   if (state === 'play') for (const h of humans) for (const a of ['view', 'map', 'ammo', 'item']) if (KEYSETS[h.input][a]?.includes(e.code) && !pauseOpen()) act(h, a);
+  // T and M open the map for the first player also when he plays with something else and nobody uses that key
+  if (state === 'play' && !pauseOpen() && (e.code === 'KeyT' || e.code === 'KeyM') && !e.metaKey && !e.ctrlKey && humans[0] && !humans.some(h => Object.values(KEYSETS[h.input]).some(l => Array.isArray(l) && l.includes(e.code)))) act(humans[0], 'map');
   if (state === 'play' && pauseOpen() ? keyMap.has('quit', e.code) : state === 'over' && overReady && keyMap.has('quit', e.code)) { e.preventDefault(); keys.clear(); showMenu(); return; }
   if (state === 'play' && pauseOpen() && e.code === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePause(); return; }
   if (state === 'play' && keyMap.has('pause', e.code)) { togglePause(); return; }
@@ -2317,6 +2323,8 @@ glCanvas.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 0) Mouse.fire = false; if (e.button === 2) Mouse.zoom = false; });
 addEventListener('mousemove', e => { if (Mouse.locked) { Mouse.dx += e.movementX || 0; Mouse.dy += e.movementY || 0; } });
+// a click or tap on the radar opens the map, too
+glCanvas.addEventListener('pointerdown', e => { if (state !== 'play' || pauseOpen() || Mouse.locked) return; const h = humans.find(t => t.alive && t.radarAt && Math.hypot(e.clientX - t.radarAt[0], e.clientY - t.radarAt[1]) < t.radarAt[2]); if (h) act(h, 'map'); });
 glCanvas.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   if (Mouse.locked) return;
@@ -2332,7 +2340,7 @@ document.addEventListener('pointerlockchange', () => {
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 // V2: the player says which button does what (pads.js); all other buttons never reach the game
 padKeys.setup({ store: 'ironclad.v4.pad', source: (get => () => get ? Array.from(get()) : [])(navigator.getGamepads?.bind(navigator)),
-  actions: [['fire', 'Fire', [7, 5]], ['zoom', 'Gunner sight (hold)', [6, 4]], ['center', 'Turret to the front', [3]], ['view', 'View: turret / behind', [2]], ['ammo', 'Other shells', [1]], ['item', 'Mine, smoke, air strike', [0]], ['map', 'Map', [8, 17]], ['pause', 'Start, pause', [9]], ['ok', 'Join, confirm', [0]], ['leave', 'Leave, back', [1]]],
+  actions: [['fire', 'Fire', [7, 5]], ['zoom', 'Gunner sight (hold)', [6, 4]], ['center', 'Turret to the front', [3]], ['view', 'View: turret / behind', [2]], ['ammo', 'Other shells', [1]], ['item', 'Mine, smoke, air strike', [0]], ['map', 'Map', [11, 8, 17]], ['pause', 'Start, pause', [9]], ['ok', 'Join, confirm', [0]], ['leave', 'Leave, back', [1]]],
   play: ['fire', 'zoom', 'center', 'view', 'ammo', 'item', 'map'], beside: ['ok', 'leave'], dpad: ['D-pad drives the tank', true] });
 const PLACE = { fire: BTN.RT, zoom: BTN.LT, center: BTN.Y, view: BTN.X, pause: BTN.START, ok: BTN.A, leave: BTN.B, ammo: BTN.LB, item: BTN.RB, map: BTN.BACK };
 function seenPad(g) {
@@ -3383,7 +3391,7 @@ function drawPlayerHUD(t, v) {
     if (t.invuln > 0) txt(g, 'DEPLOYMENT SHIELD', cx, hy - u * 10, u * 1.8, '#9fd8ff', 'center');
 
     // radar (bottom-right)
-    const thumbs = KEYSETS[t.input]?.touch, RR = u * 9, rx = v.x + v.w - RR - u * 4, ry = thumbs ? v.y + RR + u * 4 : v.y + v.h - RR - u * 4, RANGE = BIG ? 400 : 160;
+    const thumbs = KEYSETS[t.input]?.touch, RR = u * 9, rx = v.x + v.w - RR - u * 4, ry = thumbs ? v.y + RR + u * 4 : v.y + v.h - RR - u * 4, RANGE = BIG ? 400 : 160; t.radarAt = [rx, ry, RR];
     g.fillStyle = 'rgba(5,12,8,.55)'; g.beginPath(); g.arc(rx, ry, RR, 0, TAU); g.fill();
     g.strokeStyle = 'rgba(200,255,160,.35)'; g.lineWidth = 1; g.beginPath(); g.arc(rx, ry, RR, 0, TAU); g.arc(rx, ry, RR / 2, 0, TAU); g.stroke();
     g.beginPath(); g.moveTo(rx - RR, ry); g.lineTo(rx + RR, ry); g.moveTo(rx, ry - RR); g.lineTo(rx, ry + RR); g.stroke();
@@ -3401,6 +3409,7 @@ function drawPlayerHUD(t, v) {
       g.globalAlpha = d > RANGE ? .45 : 1; g.fillStyle = o.alive ? sideCss(o) : '#555';
       g.beginPath(); g.arc(x, y, u * (d > RANGE ? .6 : o.kind === 'boss' ? 1.5 : .9), 0, TAU); g.fill();
     }
+    { const ks = KEYSETS[t.input], pad = Pads.pad(t.padIndex), n = pad ? padKeys.first('map') : ks?.map?.length ? keyLabel(ks.map[0]) : ''; if (!thumbs && n) txt(g, `MAP: ${n}`, rx, ry + RR + u * 1.9, u * 1.6, 'rgba(230,234,223,.75)', 'center', 600); }
     if (BIG) { let n = 1e9; for (const o of tanks) if (o.alive && !o.out && foes(o, t)) n = Math.min(n, Math.hypot(o.pos.x - t.pos.x, o.pos.z - t.pos.z)); if (n < 1e9) { g.globalAlpha = 1; txt(g, `ENEMY ${Math.round(n / 10) * 10} m`, rx, thumbs ? ry + RR + u * 2 : ry - RR - u * 2, u * 1.7, '#ffb0a0', 'center', 600); } }
     g.globalAlpha = 1; g.fillStyle = GREEN; g.beginPath(); g.moveTo(rx, ry - u * 1.2); g.lineTo(rx - u * .8, ry + u * .8); g.lineTo(rx + u * .8, ry + u * .8); g.fill();
 
