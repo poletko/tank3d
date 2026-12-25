@@ -135,7 +135,7 @@ varying vec4 vW; varying vec3 vP; uniform sampler2D tGrass, tDirt, tRock, tSand;
 float lum(vec3 c){ return dot(c, vec3(.33)); }`)
       .replace('#include <map_fragment>', `
   vec2 p = vP.xz, q = mat2(.8, -.6, .6, .8) * p;
-  vec3 g = mix(texture2D(tGrass, p * .16).rgb, texture2D(tGrass, q * .043).rgb, .42) * vColor.rgb;
+  vec3 g = mix(texture2D(tGrass, p * .16).rgb, texture2D(tGrass, q * .043).rgb, .42) * vColor.rgb * 1.5;
   vec3 d = mix(texture2D(tDirt, p * .13).rgb, texture2D(tDirt, q * .041).rgb, .35);
   vec3 r = mix(texture2D(tRock, p * .11).rgb, texture2D(tRock, vec2(p.x + p.y, vP.y * 1.5) * .09).rgb, .5);
   vec3 s = mix(texture2D(tSand, p * .15).rgb, texture2D(tSand, q * .05).rgb, .4);
@@ -318,6 +318,14 @@ export function leafMaterial(tex, sway, opts = {}) {
 }
 const KINDS = {};
 // {trunk, crown (or null), bark, leaf}: hit = [height, radius] of the crown for shells
+// every n-th card, made bigger: the same tree from far away
+function fewCards(g, n) {
+  const out = new THREE.BufferGeometry(), all = g.attributes.position.count / 4, take = [], grow = Math.sqrt(n) * .8; for (let i = n >> 1; i < all; i += n) take.push(i);
+  for (const [k, a] of Object.entries(g.attributes)) { const s = a.itemSize, d = new Float32Array(take.length * 4 * s); take.forEach((c, j) => { for (let i = 0; i < 4 * s; i++) d[j * 4 * s + i] = a.array[c * 4 * s + i]; }); out.setAttribute(k, new THREE.BufferAttribute(d, s)); }
+  const p = out.attributes.position, idx = [];
+  take.forEach((_, j) => { const m = [0, 1, 2].map(k => (p.array[j * 12 + k] + p.array[j * 12 + 3 + k] + p.array[j * 12 + 6 + k] + p.array[j * 12 + 9 + k]) / 4); for (let i = 0; i < 12; i++) p.array[j * 12 + i] = m[i % 3] + (p.array[j * 12 + i] - m[i % 3]) * grow; idx.push(j * 4, j * 4 + 1, j * 4 + 2, j * 4, j * 4 + 2, j * 4 + 3); });
+  out.setIndex(idx); return out;
+}
 export function treeKind(kind, aniso, low) {
   const key = kind + (low ? 'l' : ''); if (KINDS[key]) return KINDS[key];
   const n = low ? 60 : 130, k = {
@@ -331,7 +339,9 @@ export function treeKind(kind, aniso, low) {
   }[kind]();
   const rgb = { spruce: [104, 138, 98], palm: [118, 148, 80] }[kind] || [128, 156, 94];
   const barkMat = kind === 'cactus' ? new THREE.MeshStandardMaterial({ color: 0x5f8c4a, roughness: .85 }) : new THREE.MeshStandardMaterial({ map: barkTexture(kind), roughness: .95, envMapIntensity: .4 });
-  return KINDS[key] = { trunk: k[0], crown: k[1], bark: barkMat, leaf: k[1] ? leafMaterial(leafTex(leafPicture(kind), rgb, aniso), kind === 'bush' ? .03 : .011) : null };
+  const top = k[0] ? k[0].boundingBox || (k[0].computeBoundingBox(), k[0].boundingBox) : null;
+  return KINDS[key] = { farTrunk: k[0] && (kind === 'cactus' ? mergeGeometries([new THREE.CylinderGeometry(.3, .36, top.max.y, 5).translate(0, top.max.y / 2, 0), new THREE.BoxGeometry(2.2, .4, .4).translate(0, top.max.y * .5, 0), new THREE.BoxGeometry(.4, 1.4, .4).translate(1.1, top.max.y * .62, 0), new THREE.BoxGeometry(.4, 1.2, .4).translate(-1.1, top.max.y * .6, 0)])
+    : kind === 'dead' ? mergeGeometries([new THREE.CylinderGeometry(.08, .34, top.max.y, 4).translate(0, top.max.y / 2, 0), ...[0, 1, 2, 3].map(i => new THREE.CylinderGeometry(.03, .1, 2.6, 3).translate(0, 1.3, 0).rotateZ(.95).rotateY(i * 1.7).translate(0, top.max.y * (.45 + i * .12), 0))]) : new THREE.CylinderGeometry(.14, .34, top.max.y, 4, 1, true).translate(0, top.max.y / 2, 0)), farCrown: k[1] && (kind === 'palm' ? k[1] : fewCards(k[1], kind === 'spruce' ? 9 : 7)), trunk: k[0], crown: k[1], bark: barkMat, leaf: k[1] ? leafMaterial(leafTex(leafPicture(kind), rgb, aniso), kind === 'bush' ? .03 : .011) : null };
 }
 
 /* ---------------------------------------------------------------- grass and flowers */

@@ -25,3 +25,14 @@
         r = g.evaluate("""()=>{const G=__game;G.showMenu();G.settings.humans=1;G.startMatch();G.skipCountdown();const h=G.humans[0];for(let i=0;i<900&&G.tanks.filter(t=>t.waveFoe&&t.alive).length<2;i++){h.hp=100;sim(3)};
           const f=G.tanks.filter(t=>t.waveFoe&&t.alive);h.invuln=9;h.yaw=0;for(const [i,t] of f.entries()){t.pos.set(h.pos.x+(i-.5)*9,0,h.pos.z+20);t.setKind(i?'boss':'scout');t.hp=t.maxHp*(i?.4:.8);t.yaw=2.5;t.bot.think=()=>({throttle:0,steer:0,turret:0,fire:false})}h.view='behind';run(20);return f.length}"""); shot(g, 'waves')
         g.evaluate("()=>{const G=__game;G.showMenu();Object.assign(G.settings,{mode:'ffa',map:'summer',skill:'medium'})}")
+        # ---- V3.1: the size of the map
+        for size, half in (('medium', 600), ('large', 1500)):
+            r = g.evaluate("""s=>{const G=__game,o={};G.showMenu();Object.assign(G.settings,{size:s,mode:'ffa',humans:1,bots:4,kills:20});G.startMatch();G.skipCountdown();run(2);o.size=G.size;const h=G.humans[0],near=t=>Math.min(...G.tanks.filter(q=>q!==t&&q.alive&&!q.out).map(q=>q.pos.distanceTo(t.pos)));
+              o.start=G.tanks.map(t=>near(t)|0);let shot=0;for(let i=0;i<900&&!shot;i++){sim(3);h.hp=100;if(G.shells.length)shot=i/10}o.shot=shot;o.again=[];for(let i=0;i<8;i++){h.spawn();o.again.push(near(h)|0)}
+              h.pos.set(G.size[1]-40,0,-G.size[1]+45);h.yaw=.7;sim(90);run(2);o.edge=[h.pos.x,h.pos.z].map(v=>Math.round(v));o.grass=G.size[6];o.ok=G.tanks.every(t=>isFinite(t.pos.x+t.pos.y+t.pos.z));o.perf=G.perf;return o}""", size)
+            check('map size ' + size, r['size'][1] == half and min(r['start']) > 60 and max(r['start']) < 450 and 0 < r['shot'] < 60 and min(r['again']) > 100 and max(r['again']) < 600 and r['ok'] and r['grass'] > 5 and all(abs(v) <= half - 28 for v in r['edge']), r); shot(g, 'size_' + size)
+        r = g.evaluate("""()=>{const G=__game,o={};G.showMenu();Object.assign(G.settings,{size:'large',mode:'teams',teams:'players',humans:4,bots:4});G.startMatch();run(2);const T=G.tanks,d=(a,b)=>a.pos.distanceTo(b.pos);let own=0,foe=1e9,close=1e9;for(const a of T)for(const b of T)if(a!==b){close=Math.min(close,d(a,b));if(a.team===b.team)own=Math.max(own,d(a,b));else foe=Math.min(foe,d(a,b))}return [own|0,foe|0,close|0]}""")
+        check('big map: a team starts together', r[0] < 60 and r[1] > 150 and r[2] >= 8, r)
+        g.evaluate("()=>{const G=__game;G.showMenu();run(2);document.getElementById('startBtn').click()}"); seen = g.evaluate("!document.getElementById('busy').classList.contains('hidden')"); g.wait_for_function("__game.state==='play'", polling=100, timeout=60000)
+        check('big map: says that it is building', seen and g.evaluate("document.getElementById('busy').classList.contains('hidden')"))
+        g.evaluate("()=>{const G=__game;G.showMenu();Object.assign(G.settings,{size:'small',mode:'ffa',humans:2,bots:2})}")

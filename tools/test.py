@@ -9,7 +9,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=ROOT))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-URL = f'http://127.0.0.1:{srv.server_port}/?q=low'
+URL = f'http://127.0.0.1:{srv.server_port}/?q=low&size=small'
 INIT = """
 window.__q=[];const raf=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=f=>{window.__q.push(f);return 1};window.__t=1000;
 window.run=n=>{for(let i=0;i<n;i++){__t+=33;const q=__q;__q=[];q.forEach(f=>f(__t))}};
@@ -20,7 +20,7 @@ window.newPad=(i,id)=>{PAD[i]={id:id||'DUALSHOCK 4 Wireless Controller',index:i,
 window.btn=(i,b,on)=>{PAD[i].buttons[b]={pressed:on,value:on?1:0}};
 window.tap=(i,b)=>{btn(i,b,true);run(2);btn(i,b,false);run(2)};
 """
-NETSET = "Object.assign(__game.settings,{mode:'waves',map:'winter'})"
+NETSET = "Object.assign(__game.settings,{mode:'waves',map:'winter',size:'large'})"
 def netmore(h, j):      # V3: waves over the network
     for i in range(60): h.evaluate("sim(6)"); j.evaluate("sim(2)"); h.wait_for_timeout(15)
     a, c = [q.evaluate("[__game.mode,__game.W.n,__game.W.left,__game.tanks.filter(t=>!t.out).length,__game.tanks.map(t=>t.kind).join(),__game.H.length]") for q in (h, j)]

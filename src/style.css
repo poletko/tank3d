@@ -63,6 +63,7 @@
   .lan .btn.pri{background:var(--acc);color:#111;border-color:var(--acc)}
   .lan .ok{color:var(--acc)} .lan .err{color:#ff8a70} .lan .wait{color:#ffd34d}
   .lan .row2{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;color:var(--mut);font-size:15px}
+  #busy{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;font:600 24px Rajdhani,sans-serif;color:#e6eadf;background:rgba(10,14,10,.72)}
   #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:600 20px Rajdhani,sans-serif;
     letter-spacing:.3em;color:var(--mut);background:#0b0d0e}
   /* V2 */
