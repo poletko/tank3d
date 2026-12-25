@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ironclad Arena V2</title>
+<title>Ironclad Arena V3</title>
 <link href="fonts.css" rel="stylesheet">
 <link href="src/style.css" rel="stylesheet">
 <script type="importmap">
@@ -29,6 +29,13 @@
     <div class="body">
       <section class="tab" id="tab-match">
         <div class="row">
+          <div class="opt"><label>Map</label><div class="seg" id="optMap"></div></div>
+          <div class="opt"><label>Game</label><div class="seg" id="optMode"></div></div>
+          <div class="opt"><label>Computer tanks are</label><div class="seg" id="optSkill"></div></div>
+          <div class="opt"><label>Teams</label><div class="seg" id="optTeams"></div></div>
+        </div>
+        <p class="note" id="modeNote"></p>
+        <div class="row">
           <div class="opt"><label>Players here</label><div class="seg" id="optHumans"></div></div>
           <div class="opt"><label>Computer tanks</label><div class="seg" id="optBots"></div></div>
           <div class="opt"><label>Kills to win</label><div class="seg" id="optKills"></div></div>
@@ -51,7 +58,8 @@
       <section class="tab foot" id="tab-help">
         <p><b>Aim:</b> put the sight on a target. The gun finds the distance by itself and locks on to tanks.</p>
         <p><b>Damage:</b> a hit from behind does 60% more, the front armour takes 25% off. A green crate repairs you, an orange one makes you load faster for 14 seconds.</p>
-        <p><b>Around you:</b> trees can be run over, red barrels explode, walls and rocks stop shells.</p>
+        <p><b>Around you:</b> trees can be run over, red barrels explode, walls and rocks stop shells. In winter the lakes are frozen: you can drive on them, but it is slippery.</p>
+        <p><b>Waves:</b> scouts are fast and weak, heavies slow and strong, a boss comes every fifth wave. After every wave you get one life more and a repair. The best wave is remembered for each difficulty.</p>
         <p><b>Keys:</b> <kbd>Enter</kbd> starts, <kbd>Esc</kbd> pauses, <kbd>F2</kbd> shows the frame rate. Mouse + WASD: click the view, then move to aim; left button fires, right button is the gunner sight.</p>
         <p><b>Music:</b> your songs from the Tank Arena music folder. Names starting with <i>lobby</i> play here, <i>battle</i> in the match.</p>
       </section>
@@ -75,7 +83,7 @@
 
 <div id="over" class="overlay hidden">
   <div class="panel">
-    <div class="sub" style="margin:0 0 6px">Match over</div>
+    <div class="sub" id="overSub" style="margin:0 0 6px">Match over</div>
     <h1 id="winner" style="font-size:58px">WINNER</h1>
     <table id="standings"></table>
     <div class="bar" style="justify-content:center">

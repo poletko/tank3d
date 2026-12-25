@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const TAU = Math.PI * 2;
 const mix = (a, b, t) => a + (b - a) * t;
-export const U = { uTime: { value: 0 }, uWind: { value: 1 } };
+export const U = { uTime: { value: 0 }, uWind: { value: 1 }, uSnow: { value: 0 } };
 
 /* ---------------------------------------------------------------- themes: everything about a kind of country in one place */
 export const THEMES = {
@@ -16,6 +16,37 @@ export const THEMES = {
     water: { shallow: 0x5fb7b0, deep: 0x1d5872, foam: .9 }, stone: 0x9a968d, moss: [.36, .5, .2, .75],
     trees: [['spruce', .4], ['oak', .36], ['birch', .24]], leaf: { oak: [.26, .38, .36], birch: [.23, .5, .46], spruce: [.34, .24, .3], bush: [.26, .42, .36] },
     grass: { h: .245, s: .4, l: .42, n: 1 }, flowers: 1, hills: [0x5e7d4c, 0x8ba0ae, 0xf1f6fb],
+  },
+  // V3
+  winter: {
+    name: 'Winter', sun: [24, 150], sunColor: 0xfff0dc, sunI: 2.9, hemi: [0xd5e6fb, 0xc9d3de, 1.05], envI: .5, exposure: .86,
+    fog: 0xd3e0ea, fogDensity: .0036, sky: { zenith: 0x6fa3cf, horizon: 0xd3e0ea, sun: 0xffefd6, cloud: 0xffffff, shade: 0xc4d2df, cover: .58 },
+    ground: { grass: ['#e6edf4', '#f3f7fb', '#d6e1ec', '#fbfdff'], dirt: ['#b9b3ab', '#d5d5d4', '#8f867b'], rock: ['#8d9299', '#a9afb6', '#6d7279'], sand: ['#dfe8f0', '#eef4f9', '#c9d6e2'] },
+    tint: { a: [.97, .99, 1.02], b: [1.02, 1.02, 1.02], dry: [.93, .96, 1.02] }, dirt: .8, rock: .8,
+    water: { shallow: 0xb9d8e6, deep: 0x5b93b4, foam: 0, ice: 1 }, stone: 0x9aa0a8, moss: [.93, .96, 1, 1], snow: 1, wall: [1.45, 1.4, 1.4],
+    trees: [['spruce', .72], ['dead', .28]], leaf: { spruce: [.38, .2, .27], bush: [.3, .12, .5] },
+    grass: { h: .13, s: .28, l: .5, n: .14 }, flowers: 0, hills: [0xc3cfdb, 0xdde6ee, 0xffffff],
+    air: { n: 2600, size: .085, color: 0xffffff, fall: 2.6, drift: 1.3, alpha: .85 }, dust: [.93, .95, .98], track: [.42, .5, .6, .6],
+  },
+  desert: {
+    name: 'Desert', sun: [56, 215], sunColor: 0xfff0cf, sunI: 3.7, hemi: [0xcfe2f5, 0xcaa673, 1.0], envI: .5, exposure: .84,
+    fog: 0xe9d9ba, fogDensity: .0028, sky: { zenith: 0x3f8fd2, horizon: 0xe9d9ba, sun: 0xfff2cc, cloud: 0xfffaf0, shade: 0xdccdb4, cover: .26 },
+    ground: { grass: ['#d9b57c', '#e4c48f', '#c99f65', '#edd2a2'], dirt: ['#b98a56', '#cda06a', '#9a6e40'], rock: ['#b07a50', '#c8926a', '#8c5c3b'], sand: ['#e6cd97', '#f1ddb0', '#d5b87e'] },
+    tint: { a: [1, .98, .94], b: [1.05, 1.02, .96], dry: [1.08, .95, .82] }, dirt: .7, rock: 1, dunes: 1,
+    water: { shallow: 0x58c7b8, deep: 0x1f7f97, foam: .7 }, stone: 0xc08a5e, moss: [.9, .72, .47, .8], wall: [1.95, 1.7, 1.25],
+    trees: [['cactus', .5], ['palm', .38], ['dead', .12]], leaf: { palm: [.24, .42, .42], bush: [.14, .3, .44] },
+    grass: { h: .115, s: .34, l: .46, n: .09 }, flowers: 0, hills: [0xcf9d68, 0xb9805a, 0xd9b08a],
+    air: { n: 700, size: .05, color: 0xf3dcae, fall: .15, drift: 4.5, alpha: .5 }, dust: [.86, .72, .5], track: [.45, .32, .18, .5],
+  },
+  evening: {
+    name: 'Evening', sun: [14, 118], sunColor: 0xffae68, sunI: 3.9, hemi: [0xa9a4dc, 0x7d7560, 1.9], envI: .5, exposure: .92,
+    fog: 0xd99a78, fogDensity: .0030, sky: { zenith: 0x2b2f6e, horizon: 0xf2a56f, sun: 0xffc27a, cloud: 0xffb489, shade: 0x6d5585, cover: .5, stars: .8 },
+    ground: { grass: ['#5f8a36', '#7ba244', '#4b7430', '#95b356'], dirt: ['#8a6b47', '#a28360', '#6d5236'], rock: ['#8f8d88', '#aaa7a0', '#6f6c68'], sand: ['#d8c493', '#e8d8ac', '#c2ab78'] },
+    tint: { a: [.92, .98, .86], b: [1.1, 1.02, .84], dry: [1.3, 1.06, .7] }, dirt: 1, rock: 1,
+    water: { shallow: 0x8aa2ac, deep: 0x41587e, foam: .8 }, stone: 0x9a968d, moss: [.36, .46, .2, .75],
+    trees: [['birch', .42], ['spruce', .34], ['oak', .24]], leaf: { oak: [.11, .6, .38], birch: [.13, .68, .46], spruce: [.34, .24, .28], bush: [.1, .5, .36] },
+    grass: { h: .17, s: .42, l: .42, n: 1 }, flowers: .5, hills: [0x5c5a63, 0x7b6688, 0xe9b7a6], lamps: 1,
+    air: { n: 420, size: .11, color: 0xffe08a, fall: -.12, drift: .5, alpha: .9, glow: 1 },
   },
 };
 
@@ -93,14 +124,14 @@ export function groundTextures(th, aniso) {
   return [grass, dirt, rock, sand].map(c => repeatTex(c, aniso));
 }
 // four kinds of ground (vertex attribute aW: grass, dirt, rock, sand) that meet along their own unevenness, not in a soft blur
-export function groundMaterial(tex, bump, waterY) {
+export function groundMaterial(tex, bump, waterY, wet = .62) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: 0, bumpMap: bump, bumpScale: 1.6, envMapIntensity: .3 });
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { tGrass: { value: tex[0] }, tDirt: { value: tex[1] }, tRock: { value: tex[2] }, tSand: { value: tex[3] }, uWaterY: { value: waterY } });
+    Object.assign(sh.uniforms, { tGrass: { value: tex[0] }, tDirt: { value: tex[1] }, tRock: { value: tex[2] }, tSand: { value: tex[3] }, uWaterY: { value: waterY }, uWet: { value: wet } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aW; varying vec4 vW; varying vec3 vP;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = aW; vP = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec4 vW; varying vec3 vP; uniform sampler2D tGrass, tDirt, tRock, tSand; uniform float uWaterY;
+varying vec4 vW; varying vec3 vP; uniform sampler2D tGrass, tDirt, tRock, tSand; uniform float uWaterY, uWet;
 float lum(vec3 c){ return dot(c, vec3(.33)); }`)
       .replace('#include <map_fragment>', `
   vec2 p = vP.xz, q = mat2(.8, -.6, .6, .8) * p;
@@ -112,7 +143,7 @@ float lum(vec3 c){ return dot(c, vec3(.33)); }`)
   float top = max(max(w.x, w.y), max(w.z, w.w)) - .16;
   w = max(w - top, 0.); w /= w.x + w.y + w.z + w.w;
   vec3 gc = g * w.x + d * w.y + r * w.z + s * w.w;
-  gc *= mix(.62, 1., smoothstep(uWaterY - .1, uWaterY + .55, vP.y));      // wet at the shore
+  gc *= mix(uWet, 1., smoothstep(uWaterY - .1, uWaterY + .55, vP.y));      // wet at the shore
   diffuseColor.rgb = gc;`)
       .replace('#include <color_fragment>', '');
   };
@@ -267,9 +298,9 @@ export function barkTexture(kind) {
 }
 // material for leaves and grass: lit the same from both sides, moved by the wind
 export function leafMaterial(tex, sway, opts = {}) {
-  const m = new THREE.MeshLambertMaterial({ map: tex, alphaTest: .42, side: THREE.DoubleSide, vertexColors: true, ...opts });
+  const { grass, ...rest } = opts, m = new THREE.MeshLambertMaterial({ map: tex, alphaTest: .42, side: THREE.DoubleSide, vertexColors: true, ...rest });
   m.onBeforeCompile = sh => {
-    sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind;
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind; sh.uniforms.uSnow = U.uSnow;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime, uWind;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
@@ -277,6 +308,10 @@ export function leafMaterial(tex, sway, opts = {}) {
   transformed.x += (sin(uTime * 1.7 + ph) + .5 * sin(uTime * 3.9 + ph * 2.3 + position.z)) * bh * ${sway.toFixed(4)} * uWind;
   transformed.z += sin(uTime * 1.3 + ph * 1.4 + position.x) * bh * ${(sway * .7).toFixed(4)} * uWind;
 #endif`);
+    if (!opts.grass) {     // snow lies on the upper side
+      sh.vertexShader = sh.vertexShader.replace('uniform float uTime, uWind;', 'uniform float uTime, uWind; varying float vTop;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvTop = objectNormal.y;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTop; uniform float uSnow;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.9, .94, .99), uSnow * smoothstep(.42, .8, vTop + (sampledDiffuseColor.g - .3) * .5) * .92);');
+    }
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
   };
   delete m.from; return m;
@@ -286,7 +321,7 @@ const KINDS = {};
 export function treeKind(kind, aniso, low) {
   const key = kind + (low ? 'l' : ''); if (KINDS[key]) return KINDS[key];
   const n = low ? 60 : 130, k = {
-    spruce: () => [trunk(.36, .06, 8.2, 0, 0, 1), spruceCrown(4, low)],
+    spruce: () => [trunk(.36, .05, 7.5, 0, 0, 1), spruceCrown(4, low)],
     oak: () => [trunk(.42, .2, 4.6, .18, 5, 2), ballCrown([[0, 5.1, 0, 2.1], [1.35, 4.4, .5, 1.45], [-1.25, 4.6, .7, 1.5], [.2, 4.5, -1.4, 1.45], [.1, 6.5, .1, 1.4]], n, 1.75, 5)],
     birch: () => [trunk(.24, .08, 7, .3, 5, 3), ballCrown([[.2, 4.3, 0, 1.35], [.3, 5.7, .2, 1.3], [.25, 7, 0, 1], [-.5, 4.9, .5, .95], [.8, 5, -.5, .95]], n, 1.35, 8)],
     bush: () => [null, ballCrown([[0, .5, 0, .8], [.75, .35, .2, .55], [-.6, .4, -.35, .6]], low ? 16 : 34, 1.05, 9)],
@@ -316,8 +351,8 @@ export function grassAssets(aniso) {
     for (let i = 0; i < nr.count; i++) { nr.setXYZ(i, 0, 1, 0); const s = p.getY(i) > .1 ? 1.08 : .8; c.set([s, s, s], i * 3); }
     g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g;
   };
-  return { grass: { geo: quads(1.5, .62, 3), mat: leafMaterial(leafTex(blades, [140, 158, 90], aniso), .13, { alphaTest: .36 }) },
-    flower: { geo: quads(.9, .9, 2), mat: leafMaterial(leafTex(flower, [190, 200, 160], aniso), .12) } };
+  return { grass: { geo: quads(1.5, .62, 3), mat: leafMaterial(leafTex(blades, [140, 158, 90], aniso), .13, { alphaTest: .36, grass: 1 }) },
+    flower: { geo: quads(.9, .9, 2), mat: leafMaterial(leafTex(flower, [190, 200, 160], aniso), .12, { grass: 1 }) } };
 }
 
 /* ---------------------------------------------------------------- stones: the ground's rock picture, moss on top */
@@ -337,4 +372,42 @@ export function stoneMaterial(tex, th) {
   diffuseColor.rgb *= t0 * 1.7; float ms = smoothstep(.35, .8, vUp + t0.g * .5 - .2) * uMoss.w; diffuseColor.rgb = mix(diffuseColor.rgb, uMoss.rgb * (.35 + t0.g * .9), ms);`);
   };
   return m;
+}
+
+/* ---------------------------------------------------------------- V3: snow, sand or fireflies in the air round every camera */
+export function airPoints(a) {
+  const n = a.n, box = 46, p = new Float32Array(n * 3), s = new Float32Array(n);
+  for (let i = 0; i < n; i++) { p.set([Math.random() * box, Math.random() * box, Math.random() * box], i * 3); s[i] = Math.random(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1));
+  const c = new THREE.Color(a.color), m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: a.glow ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: { uTime: U.uTime, uC: { value: new THREE.Vector3(c.r ** .45, c.g ** .45, c.b ** .45) }, uP: { value: new THREE.Vector4(a.size, a.fall, a.drift, a.alpha) }, uH: { value: 600 }, uGlow: { value: a.glow || 0 } },
+    vertexShader: `attribute float aS; uniform float uTime, uH, uGlow; uniform vec4 uP; varying float vA;
+void main(){ vec3 q = position; q.y -= uTime * uP.y * (.7 + aS * .6); q.x += uTime * uP.z * (.6 + aS * .8) + sin(uTime * .8 + aS * 40.) * .8; q.z += sin(uTime * .6 + aS * 70.) * 1.1;
+  q = cameraPosition + mod(q - cameraPosition, ${box}.) - ${box / 2}.;
+  vec4 v = viewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * v; float d = max(-v.z, .1);
+  gl_PointSize = clamp(uP.x * (.6 + aS * .8) * uH * projectionMatrix[1][1] / d, 1., 40.); vA = uP.w * smoothstep(23., 12., d) * smoothstep(.3, 1.6, d) * (uGlow > .5 ? pow(.5 + .5 * sin(uTime * (1. + aS * 2.) + aS * 90.), 3.) : 1.); }`,
+    fragmentShader: `uniform vec3 uC; varying float vA; void main(){ float r = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(uC, vA * smoothstep(1., .3, r)); }` });
+  const o = new THREE.Points(g, m); o.frustumCulled = false; o.renderOrder = 4; m.userData.disposable = true; return o;
+}
+/* ---------------------------------------------------------------- V3: marks of the tracks: one strip of 2400 pieces, the oldest is used again */
+export class TrackMarks {
+  constructor(scene, groundAt) {
+    const N = this.N = 2400; this.i = 0; this.groundAt = groundAt;
+    this.pos = new Float32Array(N * 12); this.uv = new Float32Array(N * 8); this.born = new Float32Array(N * 4).fill(-1e4);
+    const g = new THREE.BufferGeometry(), idx = new Uint16Array(N * 6);
+    for (let k = 0; k < N; k++) { idx.set([0, 1, 2, 2, 1, 3].map(v => v + k * 4), k * 6); this.uv.set([0, 0, 1, 0, 0, 1, 1, 1], k * 8); }
+    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.setAttribute('position', this.aP = new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2)); g.setAttribute('aB', this.aB = new THREE.BufferAttribute(this.born, 1));
+    this.mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, uniforms: { uTime: U.uTime, uC: { value: new THREE.Vector4(.2, .15, .09, .5) } },
+      vertexShader: 'attribute float aB; uniform float uTime; varying vec2 vUv; varying float vA; void main(){ vUv = uv; vec4 v = modelViewMatrix * vec4(position, 1.); vA = smoothstep(55., 25., uTime - aB) * smoothstep(130., 60., -v.z); gl_Position = projectionMatrix * v; }',
+      fragmentShader: 'uniform vec4 uC; varying vec2 vUv; varying float vA; void main(){ float t = smoothstep(.28, .4, abs(fract(vUv.y * 3.) - .5)); float e = smoothstep(0., .14, vUv.x) * smoothstep(1., .86, vUv.x); gl_FragColor = vec4(uC.rgb, uC.a * vA * e * (.55 + .45 * t)); }' });
+    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1; scene.add(this.mesh);
+  }
+  clear() { this.born.fill(-1e4); this.aB.needsUpdate = true; }
+  // a piece from (x0, z0) to (x1, z1), w wide
+  add(x0, z0, x1, z1, w) {
+    const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = -(z1 - z0) / l * w / 2, nz = (x1 - x0) / l * w / 2, k = this.i, o = k * 12; this.i = (k + 1) % this.N;
+    [[x0 - nx, z0 - nz], [x0 + nx, z0 + nz], [x1 - nx, z1 - nz], [x1 + nx, z1 + nz]].forEach(([x, z], j) => { this.pos[o + j * 3] = x; this.pos[o + j * 3 + 1] = this.groundAt(x, z) + .045; this.pos[o + j * 3 + 2] = z; });
+    this.born.fill(U.uTime.value, k * 4, k * 4 + 4);
+    for (const [a, s] of [[this.aP, 12], [this.aB, 4]]) { a.addUpdateRange?.(k * s, s); a.needsUpdate = true; }
+  }
 }
