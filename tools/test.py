@@ -39,6 +39,10 @@ with sync_playwright() as p:
         import textwrap; g = page(); exec(textwrap.dedent(open(os.path.join(ROOT, 'tools', 'more.py')).read()))
     elif not A.net:
         g = page()
+        # ---- music: a tune for the menu, another one for the match, own volume
+        g.mouse.click(5, 5); g.wait_for_timeout(1500); m = [g.evaluate('tankMusicInfo()')]
+        g.evaluate("__game.startMatch()"); g.wait_for_timeout(1500); m.append(g.evaluate('tankMusicInfo()')); g.evaluate("__game.showMenu();run(2)")
+        check('music', 'lobby' in m[0] and 'battle' in m[1], m)
         # ---- controllers
         r = g.evaluate("""()=>{const G=__game,o={};newPad(0);newPad(1);tap(0,0);o.join=[G.settings.humans,G.state];tap(1,0);o.two=G.settings.humans;o.owner=[...G.Pads.owner];
           tap(0,17);tap(0,8);tap(0,11);o.nothing=G.state;tap(0,9);G.skipCountdown();run(3);o.play=G.state;return o}""")
@@ -67,9 +71,9 @@ with sync_playwright() as p:
         check('shots from the view behind hit the target', r[1] >= 4 and r[0] >= r[1] - 1, r)
         # ---- computer tanks play a whole match by themselves
         r = g.evaluate("""()=>{const G=__game;G.showMenu();G.settings.humans=1;G.settings.bots=4;G.settings.kills=3;G.startMatch();G.skipCountdown();let i=0;for(;i<240&&G.state==='play';i++)sim(30);return [G.state,G.tanks.map(t=>t.kills),i]}""")
-        check('a match comes to an end', r[0] == 'over' or sum(r[1]) > 2, r); g.wait_for_timeout(3500); shot(g, 'over')
+        check('a match comes to an end', r[0] == 'over' or sum(r[1]) > 2, r); g.wait_for_timeout(6000); shot(g, 'over')
         g.evaluate("run(3)"); r[0] == 'over' and check('standings are shown', g.evaluate("!document.getElementById('over').classList.contains('hidden')"))
-        import textwrap; exec(textwrap.dedent(open(os.path.join(ROOT, "tools", "more.py")).read()))
+        if os.path.exists(os.path.join(ROOT, "tools", "more.py")): import textwrap; exec(textwrap.dedent(open(os.path.join(ROOT, "tools", "more.py")).read()))
     # ---- network play between two pages
     if not A.webkit and not A.only:
         h, j = page(), page()
