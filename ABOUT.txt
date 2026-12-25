@@ -1,0 +1,2 @@
+By Poletko: https://github.com/poletko/tank3d, version fef8bfd of 2026-11-26. Only the addresses of fonts and libraries were changed.
+For home use; ask him before sharing it further. Fonts: SIL Open Font License. three.js: MIT.
