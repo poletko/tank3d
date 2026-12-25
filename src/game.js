@@ -4,7 +4,7 @@ import * as LOOK from './look.js';
 import { keySetup } from './keys.js';
 import './pads.js';
 import { makeTouch } from './touch.js';
-const BUILD = 'v3.2.0';
+const BUILD = 'v4.0.0';
 
 /* =====================================================================
    Helpers
@@ -43,10 +43,10 @@ class Perlin {
    Constants
    ===================================================================== */
 // V3.1: the size of the map is chosen in the menu. map: half size (m), cell: size of a ground square, fog: how much of the theme's fog
-const SIZES = { small: { map: 200, cell: 2, fog: 1, label: '400 m' }, medium: { map: 600, cell: 2, fog: .62, label: '1.2 km' }, large: { map: 1500, cell: 3, fog: .42, label: '3 km' } };
-let MAP = 200, ARENA = 172, SEG = 200, CELL = 2, BIG = false, sizeOn = 'small';
+const SIZES = { small: { map: 200, cell: 2, fog: 1, label: '400 m' }, medium: { map: 600, cell: 2, fog: .62, label: '1.2 km' }, large: { map: 1500, cell: 3, fog: .42, label: '3 km' }, huge: { map: 5000, cell: 4, fog: .36, label: '10 km' } };
+let MAP = 200, ARENA = 172, SEG = 200, CELL = 2, BIG = false, HUGE = false, sizeOn = 'small';
 const GC = 16; let GN = 25;            // squares of the obstacle grid
-function setSize(name) { const S = SIZES[name] || SIZES.small; sizeOn = SIZES[name] ? name : 'small'; MAP = S.map; ARENA = MAP - 28; CELL = S.cell; SEG = 2 * MAP / CELL; BIG = MAP > 200; GN = Math.ceil(2 * MAP / GC); }
+function setSize(name) { const S = SIZES[name] || SIZES.small; sizeOn = SIZES[name] ? name : 'small'; MAP = S.map; ARENA = MAP - 28; CELL = S.cell; SEG = 2 * MAP / CELL; BIG = MAP > 200; HUGE = MAP > 2000; GN = Math.ceil(2 * MAP / GC); }
 const WATER_Y = -1.6;
 const GRAV = 22;            // shell gravity (arcade)
 const SHELL_SPEED = 118;
@@ -69,7 +69,9 @@ const COLORS = [
    Renderer / scene / sky
    ===================================================================== */
 const QS = new URLSearchParams(location.search);
-const STORE = 'ironclad.v3.settings';
+const STORE = 'ironclad.v4.settings';
+// what was set in V3 is taken over once
+try { for (const [a, b] of [['ironclad.v3.settings', STORE], ['ironclad.pad', 'ironclad.v4.pad'], ['ironclad.keys', 'ironclad.v4.keys']]) if (!localStorage.getItem(b) && localStorage.getItem(a)) localStorage.setItem(b, localStorage.getItem(a)); } catch (e) { /* blocked */ }
 // Quality presets. Resolution additionally adapts automatically to keep the frame rate up.
 const QUALITY = {
   low:    { dprMax: 1, shadow: 1024, soft: false, grass: .3,  grassDist: 70,  lights: false, terrainShadow: false, shadowEvery: 2 },
@@ -462,6 +464,7 @@ function heightFn(x, z) {
   h += 2.2 - Math.abs(noise.noise(x * .02 + 40, z * .02)) * 4.4;
   if (TH.dunes) h = h * .8 + (1 - Math.abs(noise.noise(x * .017 + z * .008, z * .021))) ** 2 * 5 - 1.4;
   if (BIG) h += noise.fbm(x * .0012 + 60, z * .0012 - 31, 2) * 34 + 5;      // wide hills and valleys
+  if (HUGE) h += noise.fbm(x * .0004 - 12, z * .0004 + 44, 2) * 46 + 3;
   const d = Math.max(Math.abs(x), Math.abs(z));
   const e = Math.max(0, d - (ARENA - 20)) / (MAP - ARENA + 20);
   h += e * e * 42;
@@ -470,7 +473,14 @@ function heightFn(x, z) {
 function groundAt(x, z) {
   const fx = clamp((x + MAP) / CELL, 0, SEG - .0001), fz = clamp((z + MAP) / CELL, 0, SEG - .0001);
   const ix = fx | 0, iz = fz | 0, tx = fx - ix, tz = fz - iz, N = SEG + 1, i = iz * N + ix;
-  return lerp(lerp(H[i], H[i + 1], tx), lerp(H[i + N], H[i + N + 1], tx), tz);
+  const g = lerp(lerp(H[i], H[i + 1], tx), lerp(H[i + N], H[i + N + 1], tx), tz);
+  return decks.length && deckFlag[clamp(Math.floor((z + MAP) / GC), 0, GN - 1) * GN + clamp(Math.floor((x + MAP) / GC), 0, GN - 1)] ? Math.max(g, deckAt(x, z)) : g;
+}
+// V4: bridges. What drives over one stands on the deck
+let decks = [], deckFlag = new Uint8Array(0);
+function deckAt(x, z) {
+  for (const d of decks) { const dx = x - d.x, dz = z - d.z, l = dx * d.dx + dz * d.dz, s = Math.abs(dx * d.dz - dz * d.dx); if (l > -.5 && l < d.L + .5 && s < d.hw + .2) return lerp(d.h0, d.h1, clamp(l / d.L, 0, 1)); }
+  return -1e9;
 }
 function groundNormal(x, z, out) {
   return out.set(groundAt(x - 1, z) - groundAt(x + 1, z), 2, groundAt(x, z - 1) - groundAt(x, z + 1)).normalize();
@@ -481,16 +491,16 @@ function gridAdd(o) {
   const r = o.r + .5;
   const x0 = clamp(Math.floor((o.x - r + MAP) / GC), 0, GN - 1), x1 = clamp(Math.floor((o.x + r + MAP) / GC), 0, GN - 1);
   const z0 = clamp(Math.floor((o.z - r + MAP) / GC), 0, GN - 1), z1 = clamp(Math.floor((o.z + r + MAP) / GC), 0, GN - 1);
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) grid[iz * GN + ix].push(o);
+  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) (grid[iz * GN + ix] ||= []).push(o);
   obstacles.push(o);
 }
-let qStamp = 0;
+let qStamp = 0; const NONE = [];
 const _qb = [];
 function gridQuery(x, z, r, out = _qb) {
   qStamp++; out.length = 0;
   const x0 = clamp(Math.floor((x - r + MAP) / GC), 0, GN - 1), x1 = clamp(Math.floor((x + r + MAP) / GC), 0, GN - 1);
   const z0 = clamp(Math.floor((z - r + MAP) / GC), 0, GN - 1), z1 = clamp(Math.floor((z + r + MAP) / GC), 0, GN - 1);
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) for (const o of grid[iz * GN + ix]) if (o._q !== qStamp) { o._q = qStamp; out.push(o); }
+  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) for (const o of grid[iz * GN + ix] || NONE) if (o._q !== qStamp) { o._q = qStamp; out.push(o); }
   return out;
 }
 // does point hit obstacle o (shell collision)
@@ -569,14 +579,17 @@ const onIce = (x, z) => iceOn && groundAt(x, z) < WATER_Y + .01;
 function nearList(list, C = 40) {
   const m = new Map(), key = (i, k) => i * 4096 + k;
   for (const o of list) { const i = Math.floor((o.x + MAP) / C), k = Math.floor((o.z + MAP) / C); (m.get(key(i, k)) || m.set(key(i, k), []).get(key(i, k))).push(o); }
-  return (x, z) => { const out = [], i = Math.floor((x + MAP) / C), k = Math.floor((z + MAP) / C); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const l = m.get(key(i + a, k + b)); if (l) out.push(...l); } return out; };
+  const f = (x, z) => { const out = [], i = Math.floor((x + MAP) / C), k = Math.floor((z + MAP) / C); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const l = m.get(key(i + a, k + b)); if (l) out.push(...l); } return out; };
+  f.add = o => { const q = key(Math.floor((o.x + MAP) / C), Math.floor((o.z + MAP) / C)); (m.get(q) || m.set(q, []).get(q)).push(o); };
+  f.all = (x, z, R) => { const out = [], n = Math.ceil(R / C), i = Math.floor((x + MAP) / C), k = Math.floor((z + MAP) / C); for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) { const l = m.get(key(i + a, k + b)); if (l) out.push(...l); } return out; };
+  return f;
 }
 // things to look at are put together by squares of the map; every square is drawn only from "min" to "max" metres
 const byCell = (list, C, at = o => o) => { const m = new Map(), n = Math.ceil(2 * MAP / C); for (const o of list) { const p = at(o), k = Math.floor((p.z + MAP) / C) * n + Math.floor((p.x + MAP) / C); (m.get(k) || m.set(k, []).get(k)).push(o); } return [...m].map(([k, l]) => ({ l, x: -MAP + (k % n + .5) * C, z: -MAP + (Math.floor(k / n) + .5) * C })); };
 const cullAt = (o, x, z, max, min = 0) => { cullables.push({ o, x, z, max, min }); return o; };
 function buildWorld(seed, theme = 'summer', size = 'small') {
   setSize(size); worldSeed = seed;
-  applyTheme(theme); marks.clear(); setFog(TH.fogDensity * SIZES[sizeOn].fog); cullables = []; ground = []; grassDrop();
+  applyTheme(theme); marks.clear(); setFog(TH.fogDensity * SIZES[sizeOn].fog); cullables = []; ground = []; grassDrop(); decks = []; roads = []; villages = []; cells.clear(); cellQ = []; woods = []; treeById.clear(); roadW = null; navDrop();
   world.traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.material && o.material.userData.disposable) { o.material.userData.extra?.dispose(); o.material.dispose(); } });
   world.clear();
   for (const d of decals) d.mesh.visible = false;
@@ -603,10 +616,10 @@ function buildWorld(seed, theme = 'summer', size = 'small') {
     if (groundAt(0, 0) > WATER_Y + 1) spots.push({ x: 0, z: 0 });
   } else {
     // a big map has places to start and crates everywhere; the match picks a corner of it (see startPlaces)
-    const n = Math.round(2 * (ARENA - 60) / 235), st = 2 * (ARENA - 60) / (n - 1), at = i => -(ARENA - 60) + i * st;
+    const n = Math.round(2 * (ARENA - 60) / 235), st = 2 * (ARENA - 60) / (n - 1), at = i => -(ARENA - 60) + i * st, every = HUGE ? 2 : 1;
     const dry = (x, z, w, list) => { for (let t = 0; t < 8; t++) { const X = clamp(x + (rng() * 2 - 1) * w, -ARENA + 30, ARENA - 30), Z = clamp(z + (rng() * 2 - 1) * w, -ARENA + 30, ARENA - 30); if (groundAt(X, Z) > WATER_Y + 1.5) { list.push({ x: X, z: Z }); return; } } };
     for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) dry(at(i), at(k), 45, spawns);
-    for (let i = 0; i < n - 1; i++) for (let k = 0; k < n - 1; k++) dry(at(i + .5), at(k + .5), 40, spots);
+    for (let i = 0; i < n - 1; i += every) for (let k = 0; k < n - 1; k += every) dry(at(i + .5), at(k + .5), 40, spots);
     while (spawns.length < 8) spawns.push({ x: Math.sin(a0 + spawns.length) * 250, z: Math.cos(a0 + spawns.length) * 250 });
   }
   const flatten = (cx, cz, R) => {
@@ -619,70 +632,85 @@ function buildWorld(seed, theme = 'summer', size = 'small') {
   };
   for (const s of spawns) flatten(s.x, s.z, BIG ? 24 : 14);
   for (const s of spots) flatten(s.x, s.z, 9);
+  if (BIG) { placeVillages(rng); buildRoads(rng); }
 
 
   obstacles = []; trees = []; barrels = []; fallingTrees = [];
-  grid = []; for (let i = 0; i < GN * GN; i++) grid.push([]);
+  grid = [];
   const clearOf = (x, z, list, R) => list.every(p => Math.hypot(p.x - x, p.z - z) > R);
   const ruins = placeRuins(rng, clearOf, spots);
-  placeRocks(rng, clearOf, spots, ruins);
-  placeTrees(rng, clearOf, spots, ruins);
+  ruinNear = nearList(ruins); lampNear = nearList(spots); spawnNear = nearList(spawns);
+  if (!BIG) { placeRocks(rng, clearOf, spots, ruins); placeTrees(rng, clearOf, spots, ruins); } else placeWoods(rng);
   placeBarrels(rng, ruins);
   buildTerrain(ruins);
   buildWater();
   // a frozen lake carries tanks
-  iceOn = !!TH.water.ice; if (iceOn) for (let i = 0; i < H.length; i++) H[i] = Math.max(H[i], WATER_Y - .03);
+  iceOn = !!TH.water.ice; if (iceOn) H = H.slice(); if (iceOn) for (let i = 0; i < H.length; i++) H[i] = Math.max(H[i], WATER_Y - .03);
   buildBackdrop(rng);
-  placeBushes(rng);
+  if (!BIG) placeBushes(rng); else buildRoadMeshes();
   placePickups(spots);
 }
 
-let groundW = null;
-const grassyAt = (x, z) => groundW[clamp(Math.round((z + MAP) / CELL), 0, SEG) * (SEG + 1) + clamp(Math.round((x + MAP) / CELL), 0, SEG)] / 255;
-// the ground is made of squares of 50 x 50 cells. All use one list of triangles, that holds four versions: every point, every 2nd, 5th, 10th.
-// A skirt hangs from the edges, so no gap is seen between two versions.
-const GS = 50, LODS = [1, 2, 5, 10].map(s => ({ s }));
-const groundIdx = (() => {
-  const idx = [], N = GS + 1, S = N * N, edge = [i => i, i => GS * N + i, i => i * N, i => i * N + GS];
-  for (const L of LODS) {
-    L.start = idx.length; const s = L.s;
-    for (let z = 0; z < GS; z += s) for (let x = 0; x < GS; x += s) { const a = z * N + x, b = a + s, c = a + N * s, d = c + s; idx.push(a, c, b, b, c, d); }
-    edge.forEach((f, k) => { for (let i = 0; i < GS; i += s) { const a = f(i), b = f(i + s), c = S + k * N + i, d = c + s; idx.push(a, b, c, b, d, c, a, c, b, b, c, d); } });
-    L.count = idx.length - L.start;
+let groundW = null, roadW = null, roads = [], villages = [];
+let ruinNear = () => NONE, lampNear = () => NONE, spawnNear = () => NONE;
+const MIX = [0, 0, 0, 0];
+// what the ground is made of at a point of the grid: grass, earth, rock, sand. The share of grass is kept (255: not asked yet)
+function mixAt(ix, iz, rs) {
+  const N = SEG + 1, x = -MAP + ix * CELL, z = -MAP + iz * CELL, h = (a, b) => Hsee[clamp(b, 0, SEG) * N + clamp(a, 0, SEG)], y = h(ix, iz);
+  const nx = h(ix - 1, iz) - h(ix + 1, iz), nz = h(ix, iz - 1) - h(ix, iz + 1), ny = 2 * CELL / Math.hypot(nx, 2 * CELL, nz);
+  let dirt = smooth(.16, .42, noise.fbm(x * .02 - 70, z * .02 + 33, 3)) * TH.dirt;
+  for (const r of rs) dirt = Math.max(dirt, smooth(r.r + 5, r.r - 1, Math.hypot(r.x - x, r.z - z) + noise.noise(x * .2, z * .2) * 3) * .95);
+  if (roadW) dirt = Math.max(dirt, roadW[iz * N + ix] / 255);
+  const rock = smooth(.88, .74, ny + noise.fbm(x * .06 + 9, z * .06, 3) * .22) * TH.rock, s = Math.max(0, smooth(WATER_Y + 1.25, WATER_Y + .35, y + noise.noise(x * .09, z * .09) * .5));
+  const rk = rock * (1 - s) * (roadW ? 1 - roadW[iz * N + ix] / 255 : 1), d = dirt * (1 - rk) * (1 - s); MIX[0] = Math.max(0, 1 - d - rk - s); MIX[1] = d; MIX[2] = rk; MIX[3] = s;
+  groundW[iz * N + ix] = MIX[0] * 254; return MIX;
+}
+function grassyAt(x, z) {
+  const ix = clamp(Math.round((x + MAP) / CELL), 0, SEG), iz = clamp(Math.round((z + MAP) / CELL), 0, SEG), i = iz * (SEG + 1) + ix;
+  if (groundW[i] === 255) mixAt(ix, iz, ruinNear(x, z)); return groundW[i] / 254;
+}
+// The ground is made of squares of 50 x 50 cells. All use one list of triangles, that holds four versions: every point, every 2nd, 5th, 10th.
+// A skirt hangs from the edges, so no gap is seen between two versions. On big maps a square first has only every 5th point; the fine one is made when somebody comes near.
+const GS = 50;
+function groundList(n, steps) {
+  const idx = [], N = n + 1, S = N * N, edge = [i => i, i => n * N + i, i => i * N, i => i * N + n], lods = [];
+  for (const s of steps) {
+    const start = idx.length;
+    for (let z = 0; z < n; z += s) for (let x = 0; x < n; x += s) { const a = z * N + x, b = a + s, c = a + N * s, d = c + s; idx.push(a, c, b, b, c, d); }
+    edge.forEach((f, k) => { for (let i = 0; i < n; i += s) { const a = f(i), b = f(i + s), c = S + k * N + i, d = c + s; idx.push(a, b, c, b, d, c, a, c, b, b, c, d); } });
+    lods.push({ start, count: idx.length - start });
   }
-  return new THREE.BufferAttribute(new Uint16Array(idx), 1);
-})();
-function buildTerrain(ruins) {
-  const N = SEG + 1, T = TH.tint, GN1 = GS + 1, V = GN1 * GN1 + 4 * GN1, near = nearList(ruins), n = SEG / GS;
-  groundW = new Uint8Array(N * N);
-  const mat = LOOK.groundMaterial(groundTex, detailTex, WATER_Y, iceOn || TH.water.ice ? .92 : .62); mat.userData.disposable = true;
-  const h = (ix, iz) => H[clamp(iz, 0, SEG) * N + clamp(ix, 0, SEG)], W = [0, 0, 0, 0];
-  for (let cz = 0; cz < n; cz++) for (let cx = 0; cx < n; cx++) {
-    const pos = new Float32Array(V * 3), uv = new Float32Array(V * 2), nrm = new Int16Array(V * 4), col = new Uint8Array(V * 4), aW = new Uint8Array(V * 4);
-    for (let j = 0; j <= GS; j++) for (let i = 0; i <= GS; i++) {
-      const v = j * GN1 + i, ix = cx * GS + i, iz = cz * GS + j, x = -MAP + ix * CELL, z = -MAP + iz * CELL, y = h(ix, iz);
-      pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; uv[v * 2] = x / 9; uv[v * 2 + 1] = z / 9;
-      const nx = h(ix - 1, iz) - h(ix + 1, iz), nz = h(ix, iz - 1) - h(ix, iz + 1), l = Math.hypot(nx, 2 * CELL, nz), ny = 2 * CELL / l;
-      nrm[v * 4] = nx / l * 32767; nrm[v * 4 + 1] = ny * 32767; nrm[v * 4 + 2] = nz / l * 32767;
-      const m = smooth(-.3, .5, noise.fbm(x * .035, z * .035, 3)), dr = smooth(.05, .45, noise.fbm(x * .012 + 50, z * .012 - 20, 3)) * .8, jit = .95 + (Math.imul(ix * 73 ^ iz * 5419, 2654435761) >>> 24) / 2550;
-      for (let k = 0; k < 3; k++) col[v * 4 + k] = Math.min(255, lerp(lerp(T.a[k], T.b[k], m), T.dry[k], dr) * jit * 170);        // the shader makes it 1.5 times brighter
-      col[v * 4 + 3] = 255;
-      let dirt = smooth(.16, .42, noise.fbm(x * .02 - 70, z * .02 + 33, 3)) * TH.dirt;
-      for (const r of near(x, z)) dirt = Math.max(dirt, smooth(r.r + 5, r.r - 1, Math.hypot(r.x - x, r.z - z) + noise.noise(x * .2, z * .2) * 3) * .95);
-      const rock = smooth(.88, .74, ny + noise.fbm(x * .06 + 9, z * .06, 3) * .22) * TH.rock, s = Math.max(0, smooth(WATER_Y + 1.25, WATER_Y + .35, y + noise.noise(x * .09, z * .09) * .5));
-      const rk = rock * (1 - s), d = dirt * (1 - rk) * (1 - s); W[0] = Math.max(0, 1 - d - rk - s); W[1] = d; W[2] = rk; W[3] = s;
-      for (let k = 0; k < 4; k++) aW[v * 4 + k] = W[k] * 255;
-      groundW[iz * N + ix] = W[0] * 255;
-    }
-    [i => i, i => GS * GN1 + i, i => i * GN1, i => i * GN1 + GS].forEach((f, k) => { for (let i = 0; i <= GS; i++) {
-      const a = f(i), b = GN1 * GN1 + k * GN1 + i; pos.copyWithin(b * 3, a * 3, a * 3 + 3); pos[b * 3 + 1] -= 9; uv.copyWithin(b * 2, a * 2, a * 2 + 2);
-      for (const A of [nrm, col, aW]) A.copyWithin(b * 4, a * 4, a * 4 + 4);
-    } });
-    const g = new THREE.BufferGeometry(), at = (k, a, s, nn) => g.setAttribute(k, new THREE.BufferAttribute(a, s, nn));
-    at('position', pos, 3); at('uv', uv, 2); at('normal', nrm, 4, true); at('color', col, 4, true); at('aW', aW, 4, true); g.setIndex(groundIdx); g.setDrawRange(LODS[0].start, LODS[0].count);
-    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.castShadow = Q.terrainShadow && !BIG; world.add(m);
-    ground.push({ m, g, x: -MAP + (cx + .5) * GS * CELL, z: -MAP + (cz + .5) * GS * CELL });
+  return { idx: new THREE.BufferAttribute(new Uint16Array(idx), 1), lods };
+}
+const FINE = groundList(GS, [1, 2, 5, 10]), COARSE = groundList(GS / 5, [1, 2]);
+let groundMat = null, groundFine = 0;
+function groundPiece(cx, cz, step) {
+  const N = SEG + 1, T = TH.tint, n = GS / step, G1 = n + 1, V = G1 * G1 + 4 * G1, L = step === 1 ? FINE : COARSE, h = (ix, iz) => Hsee[clamp(iz, 0, SEG) * N + clamp(ix, 0, SEG)];
+  const mx = -MAP + (cx + .5) * GS * CELL, mz = -MAP + (cz + .5) * GS * CELL, rs = ruinNear.all ? ruinNear.all(mx, mz, GS * CELL * .71 + 22) : NONE;
+  const pos = new Float32Array(V * 3), uv = new Float32Array(V * 2), nrm = new Int16Array(V * 4), col = new Uint8Array(V * 4), aW = new Uint8Array(V * 4);
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+    const v = j * G1 + i, ix = cx * GS + i * step, iz = cz * GS + j * step, x = -MAP + ix * CELL, z = -MAP + iz * CELL;
+    pos[v * 3] = x; pos[v * 3 + 1] = h(ix, iz); pos[v * 3 + 2] = z; uv[v * 2] = x / 9; uv[v * 2 + 1] = z / 9;
+    const nx = h(ix - 1, iz) - h(ix + 1, iz), nz = h(ix, iz - 1) - h(ix, iz + 1), l = Math.hypot(nx, 2 * CELL, nz);
+    nrm[v * 4] = nx / l * 32767; nrm[v * 4 + 1] = 2 * CELL / l * 32767; nrm[v * 4 + 2] = nz / l * 32767;
+    const m = smooth(-.3, .5, noise.fbm(x * .035, z * .035, 3)), dr = smooth(.05, .45, noise.fbm(x * .012 + 50, z * .012 - 20, 3)) * .8, jit = .95 + (Math.imul(ix * 73 ^ iz * 5419, 2654435761) >>> 24) / 2550;
+    for (let k = 0; k < 3; k++) col[v * 4 + k] = Math.min(255, lerp(lerp(T.a[k], T.b[k], m), T.dry[k], dr) * jit * 170);        // the shader makes it 1.5 times brighter
+    col[v * 4 + 3] = 255; const W = mixAt(ix, iz, rs); for (let k = 0; k < 4; k++) aW[v * 4 + k] = W[k] * 255;
   }
+  [i => i, i => n * G1 + i, i => i * G1, i => i * G1 + n].forEach((f, k) => { for (let i = 0; i <= n; i++) {
+    const a = f(i), b = G1 * G1 + k * G1 + i; pos.copyWithin(b * 3, a * 3, a * 3 + 3); pos[b * 3 + 1] -= step === 1 ? 9 : 14; uv.copyWithin(b * 2, a * 2, a * 2 + 2);
+    for (const A of [nrm, col, aW]) A.copyWithin(b * 4, a * 4, a * 4 + 4);
+  } });
+  const g = new THREE.BufferGeometry(), at = (k, a, s, nn) => g.setAttribute(k, new THREE.BufferAttribute(a, s, nn));
+  at('position', pos, 3); at('uv', uv, 2); at('normal', nrm, 4, true); at('color', col, 4, true); at('aW', aW, 4, true); g.setIndex(L.idx); g.setDrawRange(L.lods[0].start, L.lods[0].count);
+  const m = new THREE.Mesh(g, groundMat); m.receiveShadow = true; m.castShadow = Q.terrainShadow && !BIG; m.matrixAutoUpdate = false; world.add(m); return m;
+}
+let Hsee = null;       // the ground as it is drawn (under the ice of a frozen lake)
+function buildTerrain() {
+  Hsee = H;
+  const n = SEG / GS; groundW = new Uint8Array((SEG + 1) ** 2).fill(255); groundFine = 0;
+  groundMat = LOOK.groundMaterial(groundTex, detailTex, WATER_Y, iceOn || TH.water.ice ? .92 : .62, TH.wet || 0); groundMat.userData.disposable = true;
+  for (let cz = 0; cz < n; cz++) for (let cx = 0; cx < n; cx++) ground.push({ cx, cz, fine: BIG ? null : groundPiece(cx, cz, 1), rough: BIG ? groundPiece(cx, cz, 5) : null, x: -MAP + (cx + .5) * GS * CELL, z: -MAP + (cz + .5) * GS * CELL });
 }
 const waterNormal = (() => {
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
@@ -713,7 +741,7 @@ function buildBackdrop(rng) {
   // distant mountain ring beyond the arena berms
   const SEGS = 260, rows = [[186, 0], [200, .02], [240, .1], [290, .26], [340, .46], [390, .68], [440, .9], [480, 1], [530, .92], [600, .7], [720, .4], [900, .12]];
   const pos = [], col = [], idx = [];
-  const off = MAP - 200, up = BIG ? 1.5 : 1, nz = new Perlin(rng), [cA, cB, cS] = TH.hills.map(srgb);
+  const off = MAP - 200, up = HUGE ? 3.4 : BIG ? 1.5 : 1, nz = new Perlin(rng), [cA, cB, cS] = TH.hills.map(srgb);
   for (let i = 0; i <= SEGS; i++) {
     const a = i / SEGS * TAU, ca = Math.cos(a), sa = Math.sin(a), sq = off / Math.max(Math.abs(ca), Math.abs(sa));
     for (let r = 0; r < rows.length; r++) {
@@ -762,15 +790,16 @@ const rockGeos = [0, 1, 2].map(k => {
 });
 
 function placeRuins(rng, clearOf, spots) {
-  // big maps: villages of 6 to 14 ruins, and single ones between them
-  const built = [], ruins = [], want = BIG ? Math.round((MAP / 200) ** 2 * 5.5) : 13, towns = Array.from({ length: BIG ? Math.round(want / 18) : 0 }, () => ({ x: (rng() * 2 - 1) * (ARENA - 90), z: (rng() * 2 - 1) * (ARENA - 90), R: 45 + rng() * 40 }));
+  // big maps: villages along the roads, and single ruins between them
+  const built = [], ruins = [], want = HUGE ? 1150 : BIG ? Math.round((MAP / 200) ** 2 * 5.5) : 13, near = nearList(ruins), sn = nearList(spawns), pn = nearList(spots), rn = nearList(roads.flatMap(r => r.pts));
   for (let tries = 0; ruins.length < want && tries < want * 30; tries++) {
-    const T = towns.length && rng() < .6 ? towns[rng() * towns.length | 0] : null, ta = rng() * TAU, td = Math.sqrt(rng());
+    const T = villages.length && rng() < (HUGE ? .8 : .7) ? villages[rng() * villages.length | 0] : null, ta = rng() * TAU, td = Math.sqrt(rng());
     const x = T ? T.x + Math.cos(ta) * td * T.R : (rng() * 2 - 1) * (ARENA - 28), z = T ? T.z + Math.sin(ta) * td * T.R : (rng() * 2 - 1) * (ARENA - 28);
     if (groundAt(x, z) < WATER_Y + .8) continue;
-    if (!clearOf(x, z, spawns, 30) || !clearOf(x, z, spots, 18) || !clearOf(x, z, ruins, T ? 22 : 34)) continue;
+    if (!clearOf(x, z, sn(x, z), 30) || !clearOf(x, z, pn(x, z), 18) || !clearOf(x, z, near(x, z), T ? 22 : 34)) continue;
+    if (BIG && !clearOf(x, z, rn(x, z), 13)) continue;
     const w = 8 + rng() * 7, d = 6 + rng() * 5, rot = rng() * TAU;
-    ruins.push({ x, z, r: Math.hypot(w, d) / 2 + 3 });
+    ruins.push({ x, z, r: Math.hypot(w, d) / 2 + 3 }); near.add(ruins[ruins.length - 1]);
     const parts = [];
     const cr = Math.cos(rot), sr = Math.sin(rot);
     const addWall = (lx, lz, len, alongX) => {
@@ -877,6 +906,177 @@ function placeTrees(rng, clearOf, spots, ruins) {
     ims.forEach((im, k) => { const isFar = k >= (c ? 2 : 1); im.castShadow = !isFar; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.computeBoundingSphere(); im.boundingSphere.radius += 6; world.add(cullAt(im, x, z, isFar ? (k === 2 && c ? Math.min(far, 600) : far) : near, isFar ? near : 0)); });
   }
 }
+/* ---- V4: big maps. Villages with names, roads between them, bridges over the water */
+const navDrop = () => { };
+const PLACES = ['Oakford', 'Stonewell', 'Millbrook', 'Redhill', 'Ashby', 'Kingsley', 'Harrow', 'Elmstead', 'Foxley', 'Whitcombe', 'Larkfield', 'Denholm', 'Cressing', 'Thornbury', 'Marlow', 'Hatherly', 'Penrose', 'Birchgate', 'Coldwater', 'Ravenscar', 'Holt', 'Eastwick', 'Greyfield', 'Tarn', 'Upwood', 'Linden', 'Saltmere', 'Hollowby', 'Winslow', 'Barrowdale',
+  'Crowhurst', 'Dunmore', 'Fernleigh', 'Galston', 'Heathcote', 'Ironbridge', 'Keld', 'Longstow', 'Moorside', 'Netherby', 'Orchard', 'Pinewell', 'Quarry End', 'Rosedale', 'Silverton', 'Tilbrook', 'Underhill', 'Vale', 'Westmarch', 'Yarrow', 'Amberley', 'Brackenridge', 'Clearwell', 'Drayton', 'Edgemoor', 'Farrow'];
+function placeVillages(rng) {
+  const want = HUGE ? 54 : MAP > 1000 ? 15 : 5, apart = HUGE ? 700 : MAP > 1000 ? 480 : 300, names = [...PLACES];
+  for (let t = 0; t < 4000 && villages.length < want; t++) {
+    const x = (rng() * 2 - 1) * (ARENA - 110), z = (rng() * 2 - 1) * (ARENA - 110), k = t < 2500 ? 1 : .6; if (villages.some(v => Math.hypot(v.x - x, v.z - z) < apart * k)) continue;
+    let wet = 0; for (let a = 0; a < 12; a++) if (groundAt(x + Math.cos(a * .52) * 45, z + Math.sin(a * .52) * 45) < WATER_Y + 1) wet++; if (wet > 3 || groundAt(x, z) < WATER_Y + 1.5) continue;
+    villages.push({ x, z, R: 48 + rng() * 42, name: names.splice(rng() * names.length | 0, 1)[0] });
+  }
+}
+// cheapest way over a grid; cost(i, k, i2, k2) of one step or Infinity
+function findWay(n, si, sk, ti, tk, cost, limit = 1e9) {
+  const best = new Map(), from = new Map(), heap = [], key = (i, k) => k * n + i, guess = (i, k) => { const a = Math.abs(i - ti), b = Math.abs(k - tk); return Math.max(a, b) * 10 + Math.min(a, b) * 4; };
+  const push = (f, id) => { let i = heap.length; heap.push([f, id]); while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (; ;) { let c = i * 2 + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[i][0] <= heap[c][0]) break; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c; } } return top; };
+  const goal = key(ti, tk), done = new Set(); best.set(key(si, sk), 0); push(guess(si, sk), key(si, sk)); let near = key(si, sk), nearD = guess(si, sk);
+  while (heap.length) {
+    const [, id] = pop(); if (done.has(id)) continue; done.add(id); if (id === goal) { near = id; break; } if (done.size > limit) break;
+    const i = id % n, k = (id - i) / n, g = best.get(id), hd = guess(i, k); if (hd < nearD) { nearD = hd; near = id; }
+    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) {
+      if (!a && !b || i + a < 0 || k + b < 0 || i + a >= n || k + b >= n) continue;
+      const q = key(i + a, k + b); if (done.has(q)) continue; const c = cost(i, k, i + a, k + b); if (c === Infinity) continue;
+      const v = g + Math.round((a && b ? 14 : 10) * c); if (v < (best.get(q) ?? 1e12)) { best.set(q, v); from.set(q, id); push(v + guess(i + a, k + b), q); }
+    }
+  }
+  const out = []; for (let id = near; id !== undefined; id = from.get(id)) out.push([id % n, Math.floor(id / n)]); return { way: out.reverse(), found: near === goal };
+}
+function buildRoads(rng) {
+  const V = villages; if (V.length < 2) return; const far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z), edges = [], seen = new Set(), link = (a, b) => { const k = a < b ? a * 999 + b : b * 999 + a; if (!seen.has(k)) { seen.add(k); edges.push([a, b]); } };
+  // all villages in one net, and everybody also with his nearest one
+  const inNet = [0], rest = V.map((_, i) => i).slice(1);
+  while (rest.length) { let b = [1e9]; for (const i of inNet) rest.forEach((j, q) => { const d = far(V[i], V[j]); if (d < b[0]) b = [d, i, j, q]; }); link(b[1], b[2]); inNet.push(b[2]); rest.splice(b[3], 1); }
+  V.forEach((v, i) => { const o = V.map((w, j) => [far(v, w), j]).filter(q => q[1] !== i).sort((a, b) => a[0] - b[0]); for (const q of o.slice(0, 2)) if (q[0] < 1300) link(i, q[1]); });
+  const ST = 25, n = Math.floor(2 * MAP / ST), cm = new Int32Array(n * n).fill(1e9), hAt = (i, k) => { const q = k * n + i; if (cm[q] === 1e9) cm[q] = Math.round(groundAt(-MAP + (i + .5) * ST, -MAP + (k + .5) * ST) * 100); return cm[q]; }, used = new Uint8Array(n * n);
+  const wet = (WATER_Y + .5) * 100, lim = Math.floor((MAP - ARENA + 14) / ST);
+  const cost = (i, k, a, b) => { if (a < lim || b < lim || a >= n - lim || b >= n - lim) return Infinity; const h = hAt(a, b); return (h < wet ? 5 : 1 + Math.min(5, Math.abs(h - hAt(i, k)) / 100 * .55)) * (used[b * n + a] ? .35 : 1); };
+  roadW = new Uint8Array((SEG + 1) ** 2); const cell = v => Math.floor((v + MAP) / ST);
+  for (const [a, b] of edges) {
+    const { way, found } = findWay(n, cell(V[a].x), cell(V[a].z), cell(V[b].x), cell(V[b].z), cost, 60000); if (!found) continue;
+    // only the part that is no road yet
+    let part = []; const parts = []; way.forEach(([i, k], q) => { const old = used[k * n + i]; part.push([i, k]); if (old && part.length > 1) { if (part.length > 2) parts.push(part); part = [[i, k]]; } }); if (part.length > 1) parts.push(part);
+    for (const [i, k] of way) used[k * n + i] = 1;
+    for (const p of parts) makeRoad(p.map(([i, k]) => ({ x: -MAP + (i + .5) * ST, z: -MAP + (k + .5) * ST })));
+  }
+  deckFlag = new Uint8Array(GN * GN);
+  for (const d of decks) for (let l = -8; l <= d.L + 8; l += 5) for (const s of [-8, 0, 8]) { const x = d.x + d.dx * l + d.dz * s, z = d.z + d.dz * l - d.dx * s; deckFlag[clamp(Math.floor((z + MAP) / GC), 0, GN - 1) * GN + clamp(Math.floor((x + MAP) / GC), 0, GN - 1)] = 1; }
+}
+function makeRoad(p) {
+  for (let r = 0; r < 3; r++) { const q = [p[0]]; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; q.push({ x: a.x * .75 + b.x * .25, z: a.z * .75 + b.z * .25 }, { x: a.x * .25 + b.x * .75, z: a.z * .25 + b.z * .75 }); } q.push(p[p.length - 1]); p = q; }
+  const pts = [{ ...p[0] }]; let left = 4;       // a point every 4 m
+  for (let i = 1; i < p.length; i++) { let a = p[i - 1], b = p[i], d = Math.hypot(b.x - a.x, b.z - a.z), at = 0; while (d - at >= left) { at += left; left = 4; pts.push({ x: lerp(a.x, b.x, at / d), z: lerp(a.z, b.z, at / d) }); } left -= d - at; }
+  const n = pts.length; if (n < 6) return; const N = SEG + 1;
+  for (const q of pts) { q.g = groundAt(q.x, q.z); q.h = Math.max(q.g, WATER_Y + 1.1); q.wet = q.g < WATER_Y + .35; }
+  for (let r = 0; r < 4; r++) { const h = pts.map(q => q.h); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -4; k <= 4; k++) if (h[i + k] !== undefined) { s += h[i + k]; c++; } pts[i].h = s / c; } }
+  // over water: one straight bridge from shore to shore
+  for (let i = 1; i < n - 1; i++) {
+    if (!pts[i].wet) continue; let j = i; while (j < n - 1 && (pts[j].wet || pts[Math.min(n - 1, j + 1)].wet || pts[Math.min(n - 1, j + 2)].wet || pts[Math.min(n - 1, j + 3)].wet)) j++;
+    const a = Math.max(0, i - 2), b = Math.min(n - 1, j + 1), A = pts[a], B = pts[b], L = Math.hypot(B.x - A.x, B.z - A.z), top = WATER_Y + 1.9; if (L < 6) { i = j; continue; }
+    const h0 = Math.max(top, A.h), h1 = Math.max(top, B.h), D = { x: A.x, z: A.z, dx: (B.x - A.x) / L, dz: (B.z - A.z) / L, L, h0, h1, hw: 5.2 }; decks.push(D);
+    for (let k = a; k <= b; k++) { const t = (k - a) / (b - a); pts[k].x = lerp(A.x, B.x, t); pts[k].z = lerp(A.z, B.z, t); pts[k].h = lerp(h0, h1, t); pts[k].deck = k > a && k < b; }
+    for (let k = 1; k <= 9; k++) { const u = pts[a - k], w = pts[b + k]; if (u) u.h = lerp(h0, u.h, k / 10); if (w && !w.wet) w.h = lerp(h1, w.h, k / 10); }
+    i = b;
+  }
+  // level the ground under the road
+  const near = new Map();
+  for (let i = 0; i < n - 1; i++) {
+    const a = pts[i], b = pts[i + 1]; if (a.deck && b.deck) continue;
+    const vx = b.x - a.x, vz = b.z - a.z, L2 = vx * vx + vz * vz || 1, lo = (p, q) => Math.max(0, Math.floor((Math.min(p, q) - 13 + MAP) / CELL)), hi = (p, q) => Math.min(N - 1, Math.ceil((Math.max(p, q) + 13 + MAP) / CELL));
+    for (let iz = lo(a.z, b.z); iz <= hi(a.z, b.z); iz++) for (let ix = lo(a.x, b.x); ix <= hi(a.x, b.x); ix++) {
+      const x = -MAP + ix * CELL, z = -MAP + iz * CELL, t = clamp(((x - a.x) * vx + (z - a.z) * vz) / L2, 0, 1), dx = x - a.x - vx * t, dz = z - a.z - vz * t, d = dx * dx + dz * dz, id = iz * N + ix, o = near.get(id);
+      if (d < 169 && (!o || d < o[0])) near.set(id, [d, lerp(a.h, b.h, t)]);
+    }
+  }
+  for (const [id, [d2, h]] of near) { const d = Math.sqrt(d2); H[id] = lerp(H[id], h, smooth(13, 6, d)); roadW[id] = Math.max(roadW[id], 255 * smooth(5.4, 2.6, d)); }
+  roads.push({ pts });
+}
+let roadMat = null, deckMat = null;
+function buildRoadMeshes() {
+  roadMat ||= new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: .95, envMapIntensity: .3, map: canvasTex(128, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h); for (let x = 0; x < w; x++) { const d = Math.abs(x / w - .5) * 2, a = smooth(1, .72, d) * .85; g.fillStyle = `rgba(196,176,146,${a})`; g.fillRect(x, 0, 1, h); }
+    for (const c of [.3, .7]) for (let x = -9; x <= 9; x++) { g.fillStyle = `rgba(96,78,58,${.34 * (1 - Math.abs(x) / 10)})`; g.fillRect(c * w + x, 0, 1, h); }
+    for (let i = 0; i < 900; i++) { const x = w * .1 + Math.random() * w * .8; g.fillStyle = Math.random() < .5 ? 'rgba(80,64,48,.25)' : 'rgba(235,220,195,.22)'; g.fillRect(x, Math.random() * h, 1 + Math.random() * 3, 1 + Math.random() * 3); }
+  }) });
+  deckMat ||= new THREE.MeshStandardMaterial({ roughness: .9, envMapIntensity: .35, map: canvasTex(256, 256, (g, w, h) => { for (let i = 0; i < 8; i++) { const l = 96 + Math.random() * 34; g.fillStyle = `rgb(${l * 1.12 | 0},${l * .9 | 0},${l * .68 | 0})`; g.fillRect(i * 32, 0, 32, h); g.fillStyle = 'rgba(20,12,6,.6)'; g.fillRect(i * 32, 0, 2, h); } speckle(g, w, h, 26); }) });
+  roadMat.color.setRGB(...(TH.snow ? [.92, .95, 1.02] : TH.dunes ? [1.02, .86, .62] : [.78, .68, .55]));
+  for (const { pts } of roads) for (let s = 0; s < pts.length - 1; s += 36) {
+    const part = pts.slice(s, s + 37), pos = [], uv = [], nor = [], idx = []; let v = 0, on = false;
+    part.forEach((p, i) => {
+      if (p.deck) { on = false; return; }
+      const a = pts[Math.max(0, s + i - 1)], b = pts[Math.min(pts.length - 1, s + i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
+      for (let k = -2; k <= 2; k++) { const x = p.x + nx * k * 1.95, z = p.z + nz * k * 1.95; pos.push(x, groundAt(x, z) + .07, z); uv.push(.5 + k * .25, (s + i) * .5); nor.push(0, 1, 0); }
+      if (on) for (let k = 0; k < 4; k++) { const q = v - 5 + k, w = v + k; idx.push(q, w, q + 1, q + 1, w, w + 1); }
+      v += 5; on = true;
+    });
+    if (!idx.length) continue; const g = new THREE.BufferGeometry(); for (const [k, a, n] of [['position', pos, 3], ['uv', uv, 2], ['normal', nor, 3]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n)); g.setIndex(idx);
+    g.computeBoundingSphere(); const c = g.boundingSphere.center, m = new THREE.Mesh(g, roadMat); m.receiveShadow = true; m.renderOrder = .5; m.matrixAutoUpdate = false; world.add(cullAt(m, c.x, c.z, 330));
+  }
+  for (const d of decks) {
+    const parts = [], ang = Math.atan2(-d.dz, d.dx), rise = d.h1 - d.h0, hyp = Math.hypot(d.L, rise), tilt = Math.atan2(rise, d.L), box = (w, h, t, x, y, z, flat) => { const g = boxUV(w, h, t, 3); g.rotateZ(flat ? 0 : tilt); g.translate(x, lerp(d.h0, d.h1, clamp(x / d.L, 0, 1)) + y, z); parts.push(g.toNonIndexed()); };
+    box(hyp + 1.2, .5, d.hw * 2 + .6, d.L / 2, -.27, 0);
+    for (const s of [-1, 1]) { box(hyp + 1, .7, .4, d.L / 2, -.5, s * (d.hw + .2)); box(hyp + .6, .14, .16, d.L / 2, 1.02, s * d.hw); box(hyp + .6, .12, .12, d.L / 2, .55, s * d.hw); }
+    for (let x = 0; x <= d.L + .1; x += d.L / Math.max(1, Math.round(d.L / 3))) for (const s of [-1, 1]) box(.18, 1.1, .18, x, .5, s * d.hw, true);
+    for (let x = 6; x < d.L - 4; x += 12) { for (const s of [-1, 1]) box(.8, 7, .8, x, -4, s * (d.hw - 1.2), true); box(.7, .6, d.hw * 2 - .4, x, -.75, 0, true); }
+    const g = mergeGeometries(parts); g.rotateY(ang); g.translate(d.x, 0, d.z); const m = new THREE.Mesh(g, deckMat); m.castShadow = m.receiveShadow = true; world.add(cullAt(m, d.x + d.dx * d.L / 2, d.z + d.dz * d.L / 2, 1000 + d.L));
+    for (const s of [-1, 1]) for (let l = 0; l < d.L; l += 12) { const L = Math.min(12, d.L - l), m = l + L / 2, h = lerp(d.h0, d.h1, m / d.L); gridAdd({ type: 'wall', rail: true, x: d.x + d.dx * m + d.dz * s * d.hw, z: d.z + d.dz * m - d.dx * s * d.hw, hw: L / 2 + .1, hd: .16, c: d.dx, sn: -d.dz, y0: h - 3.4, y1: h + 1.05, r: L / 2 + .5 }); }
+  }
+}
+/* ---- V4: trees, stones and bushes of a big map are planted square by square, when somebody comes near. A square always looks the same (own random numbers),
+   so everybody in the network has the same trees. A tree's number: square * 1000 + place in it */
+const TC = 150, cells = new Map(), treeById = new Map(); let woods = [], cellQ = [], cellScan = 0;
+const cellsN = () => Math.ceil(2 * MAP / TC);
+const someKind = rnd => { let k = rnd; for (const [n, w] of TH.trees) if ((k -= w) <= 0) return n; return TH.trees[0][0]; };
+let woodNear = () => NONE;
+function placeWoods(rng) {
+  const n = Math.round(15 * (MAP / 200) ** 2 * (HUGE ? .8 : .85));
+  for (let c = 0; c < n; c++) { const big = rng() < .12 ? 2.6 : 1; woods.push({ x: (rng() * 2 - 1) * (ARENA - 15), z: (rng() * 2 - 1) * (ARENA - 15), n: Math.round((8 + rng() * 22) * big * big), R: (12 + rng() * 18) * big, kind: someKind(rng()), seed: rng() * 1e9 | 0 }); }
+  woodNear = nearList(woods, 150);
+}
+function treeOf(id) { growCell(Math.floor(id / 1000)); return treeById.get(id); }
+function growCell(id) {
+  if (cells.has(id)) return; cells.set(id, 1);
+  const n = cellsN(), ix = id % n, iz = Math.floor(id / n), x0 = -MAP + ix * TC, z0 = -MAP + iz * TC, cx = x0 + TC / 2, cz = z0 + TC / 2, rng = mulberry32(worldSeed ^ Math.imul(id + 7, 48271)), kinds = {}, at = [], rocks = [[], []]; let count = 0;
+  const road = (x, z, d) => { if (!roadW) return false; const N = SEG + 1; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) if (roadW[clamp(Math.round((z + b * d + MAP) / CELL), 0, SEG) * N + clamp(Math.round((x + a * d + MAP) / CELL), 0, SEG)] > 30) return true; return false; };
+  const here = (x, z) => x >= x0 && x < x0 + TC && z >= z0 && z < z0 + TC && Math.abs(x) < ARENA - 2 && Math.abs(z) < ARENA - 2;
+  const clear = (l, x, z, R) => l.every(p => Math.hypot(p.x - x, p.z - z) > R);
+  const free = (x, z, spot, gap) => clear(spawnNear(x, z), x, z, spot) && clear(lampNear(x, z), x, z, spot * .6) && ruinNear(x, z).every(r => Math.hypot(r.x - x, r.z - z) > r.r + gap) && !road(x, z, 5);
+  const tree = (x, z, kind, s, ry) => {
+    if (count > 990 || !here(x, z)) return; const g = groundAt(x, z); if (g < WATER_Y + .7 || !free(x, z, 15, 0)) return;
+    for (const o of gridQuery(x, z, 3)) if ((o.cell === id || o.cell === undefined) && Math.hypot(o.x - x, o.z - z) < (o.type === 'tree' ? 2.6 : Math.min(8, o.r || 1) + 1.5)) return;
+    if (kind === 'palm' && g > WATER_Y + 5) kind = 'cactus';
+    const o = { type: 'tree', cell: id, id: id * 1000 + count++, kind, x, z, y: g - .2, s, ry, alive: true, idx: trees.length, r: 2.4 * s, fall: 0 };
+    trees.push(o); treeById.set(o.id, o); gridAdd(o); (kinds[kind] ||= []).push(o);
+  };
+  for (const w of woodNear(cx, cz)) {
+    if (Math.abs(w.x - cx) > TC / 2 + w.R || Math.abs(w.z - cz) > TC / 2 + w.R) continue; const q = mulberry32(w.seed);
+    for (let i = 0; i < w.n; i++) { const a = q() * TAU, d = Math.sqrt(q()) * w.R, s = .75 + q() * .65, mix = q(), k = q(), ry = q() * TAU; tree(w.x + Math.cos(a) * d, w.z + Math.sin(a) * d, mix < .12 ? someKind(k) : w.kind, s, ry); }
+  }
+  for (let i = 0; i < 8; i++) { const a = rng(), b = rng(), k = rng(), s = .75 + rng() * .65, ry = rng() * TAU; tree(x0 + a * TC, z0 + b * TC, someKind(k), s, ry); }
+  const v = (ix + iz * 2) % 3, rock = (x, z, s, solid) => { const g = groundAt(x, z), y = g - s * .3; _q.setFromEuler(_e.set(rng() * TAU, rng() * TAU, rng() * TAU)); _s.set(s * (.9 + rng() * .4), s * (.55 + rng() * .4), s * (.9 + rng() * .4)); if (!here(x, z)) return;
+    rocks[s > .95 ? 0 : 1].push(new THREE.Matrix4().compose(_v1.set(x, y, z), _q, _s)); gridAdd({ type: 'rock', cell: id, x, y, z, r: Math.max(_s.x, _s.y, _s.z) * .85, cr: solid ? Math.min(_s.x, _s.z) * .95 : 0 }); };
+  for (let i = 0; i < 5; i++) { const x = x0 + rng() * TC, z = z0 + rng() * TC, s = rng() < .25 ? 2.6 + rng() * 2 : 1 + rng() * 1.6, more = rng() < .5; if (!here(x, z) || !free(x, z, 18, 7)) continue; rock(x, z, s, s > 1.3); if (more) for (let k = 0; k < 3; k++) rock(x + (rng() * 8 - 4), z + (rng() * 8 - 4), .4 + rng() * .5, false); }
+  for (const r of ruinNear.all(cx, cz, TC * .71 + 12)) if (here(r.x, r.z)) for (let i = 0; i < 8; i++) { const a = rng() * TAU, d = rng() * r.r; rock(r.x + Math.cos(a) * d, r.z + Math.sin(a) * d, .3 + rng() * .5, false); }
+  const col = new THREE.Color(), show = (im, max, min = 0) => { im.matrixAutoUpdate = false; world.add(cullAt(im, cx, cz, max, min)); return im; };
+  rocks.forEach((l, k) => { if (!l.length) return; const im = new THREE.InstancedMesh(rockGeos[v], rockMat, l.length); l.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = im.receiveShadow = true; show(im, k ? 260 : 600); });
+  const near = { low: 150, medium: 190, high: 235 }[qName];
+  for (const [kind, list] of Object.entries(kinds)) {
+    const K = LOOK.treeKind(kind, MAX_ANISO, qName === 'low'), n = list.length, mk = (g, m) => new THREE.InstancedMesh(g, m, n), t = mk(K.trunk, K.bark), c = K.crown && mk(K.crown, K.leaf), ims = c ? [t, c, mk(K.farTrunk, K.bark), mk(K.farCrown, K.leaf)] : [t, mk(K.farTrunk, K.bark)];
+    for (const g of [K.trunk, K.crown, K.farTrunk, K.farCrown]) if (g) g.userData.keep = true;
+    list.forEach((o, i) => { o.i = i; o.ims = ims; setTreeMatrix(o); if (!c) return; if (kind === 'palm') col.setScalar(1.5); else { const [h, s, l] = TH.leaf[kind]; col.setHSL(h + (Math.random() - .5) * .05, s, l + (Math.random() - .5) * .1).multiplyScalar(2.1); } c.setColorAt(i, col); ims[3].setColorAt(i, col); });
+    ims.forEach((im, k) => { const isFar = k >= (c ? 2 : 1); im.castShadow = !isFar; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.computeBoundingSphere(); im.boundingSphere.radius += 6; show(im, isFar ? (k === 2 && c ? 600 : 1500) : near, isFar ? near : 0); });
+  }
+  if (TH.leaf.bush) {
+    const add = (x, z) => { if (here(x, z) && groundAt(x, z) > WATER_Y + .6 && grassyAt(x, z) > .5 && !road(x, z, 4) && clear(spawnNear(x, z), x, z, 9)) at.push([x, z]); };
+    if (!TH.snow && !TH.dunes) for (const l of Object.values(kinds)) for (const t of l) if (rng() < .4) { const a = rng() * TAU, d = 1.6 + rng() * 3; add(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d); }
+    for (let i = 0; i < 12; i++) add(x0 + rng() * TC, z0 + rng() * TC);
+    if (at.length) { const K = LOOK.treeKind('bush', MAX_ANISO, qName === 'low'), im = new THREE.InstancedMesh(K.crown, K.leaf, at.length); K.crown.userData.keep = true; at.forEach(([x, z], i) => { const s = .55 + rng() * .5, [h, sa, l] = TH.leaf.bush; im.setMatrixAt(i, _m.compose(_v1.set(x, groundAt(x, z) - .1, z), _q.setFromAxisAngle(UP, rng() * TAU), _s.set(s, s * .85, s))); im.setColorAt(i, col.setHSL(h + (rng() - .5) * .06, sa, l + (rng() - .5) * .1).multiplyScalar(2.1)); }); im.castShadow = im.receiveShadow = true; show(im, 260); }
+  }
+}
+// everything around the tanks at once (they drive and shoot there), then two squares in every picture, the nearest first, as far as trees are seen
+function growCells(all = false) {
+  if (!BIG) return; const n = cellsN(), each = (x, z, R, f) => { for (let k = Math.max(0, Math.floor((z - R + MAP) / TC)); k <= Math.min(n - 1, Math.floor((z + R + MAP) / TC)); k++) for (let i = Math.max(0, Math.floor((x - R + MAP) / TC)); i <= Math.min(n - 1, Math.floor((x + R + MAP) / TC)); i++) if (!cells.has(k * n + i)) f(k * n + i, Math.hypot(-MAP + (i + .5) * TC - x, -MAP + (k + .5) * TC - z)); };
+  if (all || --cellScan <= 0) {
+    cellScan = 12; for (const t of tanks) if (!t.out) each(t.pos.x, t.pos.z, 80, id => growCell(id));
+    const R = { low: 650, medium: 900, high: 1150 }[qName], want = new Map(); for (const h of humans) each(h.cam.position.x, h.cam.position.z, R, (id, d) => { if (d < R + 80) want.set(id, Math.min(d, want.get(id) ?? 1e9)); });
+    for (const t of tanks) if (!t.out && t.isBot) each(t.pos.x, t.pos.z, 260, (id, d) => { if (!want.has(id)) want.set(id, d + 200); });
+    cellQ = [...want].sort((a, b) => b[1] - a[1]);
+  }
+  for (let k = 0; cellQ.length && (k < 2 || cellQ[cellQ.length - 1][1] < 330); k++) growCell(cellQ.pop()[0]);
+}
 // low bushes, only to look at
 function placeBushes(rng) {
   if (!TH.leaf.bush) return;
@@ -904,7 +1104,7 @@ function knockTree(o, dx, dz) {
   if (!o.alive) return;
   o.alive = false; const l = Math.hypot(dx, dz) || 1; o.fdx = dx / l; o.fdz = dz / l; o.fallT = 0;
   fallingTrees.push(o);
-  netEv(['t', o.idx, r2(o.fdx), r2(o.fdz)]);
+  netEv(['t', o.id ?? o.idx, r2(o.fdx), r2(o.fdz)]);
   Sfx.crack(_v1.set(o.x, o.y + 2, o.z));
   for (let i = 0; i < 10; i++) smokeP.emit(o.x + rand(-1, 1), o.y + rand(0, 1), o.z + rand(-1, 1), rand(-2, 2), rand(.5, 2), rand(-2, 2), rand(1, 2), 1, 4, .55, .48, .38, .45, .6, .55, .45, 0, 1.2);
 }
@@ -974,7 +1174,14 @@ function cullWorld(cam, zoom) {
   const x = cam.position.x, z = cam.position.z, flat = cam.isOrthographicCamera, R = Q.grassDist + 35 + (cam === menuCam ? 160 : 0), f = (qName === 'low' ? .7 : 1);
   for (const c of lawn.values()) { const on = !flat && Math.hypot(x - c.x, z - c.z) < R; for (const im of c.ims) im.visible = on && im.count > 0; }
   for (const c of cullables) { const d = Math.hypot(x - c.x, z - c.z) / zoom; c.o.visible = d >= c.min && d < c.max; }
-  for (const c of ground) { const d = Math.hypot(x - c.x, z - c.z) / zoom / f, L = LODS[d < 270 ? 0 : d < 620 ? 1 : d < 1150 ? 2 : 3]; c.g.setDrawRange(L.start, L.count); }
+  const seen = flat ? 1e9 : 2.2 / scene.fog.density;
+  for (const c of ground) {
+    const real = Math.hypot(x - c.x, z - c.z), d = real / zoom / f, L = d < 270 ? 0 : d < 620 ? 1 : d < 1150 ? 2 : 3;
+    if (!c.fine && L < 2 && !flat && (groundFine < 2 || real < 260)) { c.fine = groundPiece(c.cx, c.cz, 1); groundFine++; }
+    const on = real < seen + GS * CELL, useFine = c.fine && (L < 2 || !c.rough);
+    if (c.fine) { c.fine.visible = on && useFine; if (useFine) c.fine.geometry.setDrawRange(FINE.lods[L].start, FINE.lods[L].count); }
+    if (c.rough) { c.rough.visible = on && !useFine; const q = COARSE.lods[L > 2 ? 1 : 0]; c.rough.geometry.setDrawRange(q.start, q.count); }
+  }
 }
 const pickupMats = {
   repair: new THREE.MeshStandardMaterial({ map: crateTex('✚', '#7dff6a'), roughness: .6, emissive: 0x1c5a12, emissiveIntensity: .6 }),
@@ -1197,7 +1404,7 @@ class Tank {
     this.hp = 100; this.alive = true; this.reload = 0; this.kills = 0; this.deaths = 0; this.invuln = 0; this.rapid = 0;
     this.respawnT = 0; this.killedBy = null; this.lastHitBy = null;
     this.trackL = 0; this.trackR = 0; this.dustT = 0; this.smokeT = 0; this.recoil = 0; this.shake = 0;
-    this.cam = new THREE.PerspectiveCamera(60, 1, .15, 4600); this.cam.rotation.order = 'YXZ';
+    this.cam = new THREE.PerspectiveCamera(60, 1, .15, 9000); this.cam.rotation.order = 'YXZ';
     this.zoom = 1; this.zoomed = false; this.viewPan = 0;
     this.view = 'turret'; this.behind = 0; this.back = 13; this.eye = new THREE.Vector3(); this.aimPt = new THREE.Vector3();   // V2: seen from the turret or from behind
     this.msgs = []; this.hitMarker = 0; this.dmgDirs = []; this.lock = null; this.impact = null; this.range = 0;
@@ -1861,7 +2068,7 @@ const KEYSETS = {
 const INPUTS = Object.keys(KEYSETS);
 const inputLabel = id => KEYSETS[id].label;
 // the player says which key does what (keys.js); WASD with and without mouse are not played at the same time as a rule, so they may share keys
-const keyMap = keySetup({ store: 'ironclad.keys', sets: KEYSETS, label: c => keyLabel(c), twins: (a, b) => [a, b].every(k => k === 'kb1' || k === 'kbm'), changed: () => { GAME_KEYS = keyMap.used(); renderMenu(); } });
+const keyMap = keySetup({ store: 'ironclad.v4.keys', sets: KEYSETS, label: c => keyLabel(c), twins: (a, b) => [a, b].every(k => k === 'kb1' || k === 'kbm'), changed: () => { GAME_KEYS = keyMap.used(); renderMenu(); } });
 let GAME_KEYS = keyMap.used();
 const keys = new Set();
 let layoutMap = null;
@@ -1926,7 +2133,7 @@ document.addEventListener('pointerlockchange', () => {
 // as duplicates and ignored. Every player keeps a keyboard set as fallback.
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 // V2: the player says which button does what (pads.js); all other buttons never reach the game
-padKeys.setup({ store: 'ironclad.pad', source: (get => () => get ? Array.from(get()) : [])(navigator.getGamepads?.bind(navigator)),
+padKeys.setup({ store: 'ironclad.v4.pad', source: (get => () => get ? Array.from(get()) : [])(navigator.getGamepads?.bind(navigator)),
   actions: [['fire', 'Fire', [7, 5]], ['zoom', 'Gunner sight (hold)', [6, 4]], ['center', 'Turret to the front', [3]], ['view', 'View: turret / behind', [2]], ['pause', 'Start, pause', [9]], ['ok', 'Join, confirm', [0]], ['leave', 'Leave, back', [1]]],
   play: ['fire', 'zoom', 'center', 'view'], beside: ['ok', 'leave'], dpad: ['D-pad drives the tank', true] });
 const PLACE = { fire: BTN.RT, zoom: BTN.LT, center: BTN.Y, view: BTN.X, pause: BTN.START, ok: BTN.A, leave: BTN.B };
@@ -2054,7 +2261,7 @@ function setQuality(name) {
     for (const l of flashLights) { l.visible = Q.lights; l.intensity = 0; }
     scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.needsUpdate = true); });
   }
-  for (const c of ground) c.m.castShadow = Q.terrainShadow && !BIG;
+  for (const c of ground) if (c.fine) c.fine.castShadow = Q.terrainShadow && !BIG;
   applyGrassDensity();
   DPR = Math.min(DEV_DPR, Q.dprMax); dynScale = 1; applyPixelRatio();
 }
@@ -2305,7 +2512,7 @@ function endMatch(winner) {
   const sorted = [...tanks].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   const w = document.getElementById('winner'), sub = document.getElementById('overSub'); sub.textContent = 'Match over';
   if (mode === 'waves') {
-    let best = 0; try { best = +localStorage.getItem('ironclad.v3.best.' + skill) || 0; if (W.n > best) localStorage.setItem('ironclad.v3.best.' + skill, W.n); } catch (e) { }
+    let best = 0; try { best = +localStorage.getItem('ironclad.v4.best.' + skill) || 0; if (W.n > best) localStorage.setItem('ironclad.v4.best.' + skill, W.n); } catch (e) { }
     w.textContent = `WAVE ${W.n}`; w.style.color = '#ffd34d'; sub.textContent = W.n > best ? 'New record!' : `You held until this wave · record: ${best}`;
   } else if (mode === 'teams') { const T = TEAMS[winner.team]; w.textContent = `${T.name} WINS`; w.style.color = T.css; sub.textContent = `${teamKills(0)} : ${teamKills(1)}`; }
   else { w.textContent = `${winner.name} WINS`; w.style.color = winner.color.css; }
@@ -2470,13 +2677,14 @@ function remoteInput(t) {
   p.fireLatch = false;
   return c;
 }
+const gone = (l, f) => { const out = []; for (let i = 0; i < l.length; i++) if (f(l[i])) out.push(i); return out; };
 function makeSnap() {
   return {
     t: 's', tm: r3(performance.now() / 1000), c: r2(countdown),
     tk: tanks.map(t => [t.slot, t.life, r2(t.pos.x), r2(t.pos.y), r2(t.pos.z), r3(t.yaw), r3(t.pitch), r3(t.roll), r2(t.speed), r3(t.yawVel),
       r3(t.turretYaw), r3(t.elev), r3(t.sightPitch), Math.max(0, Math.round(t.hp)), t.kills, t.deaths, r2(t.invuln), r2(t.rapid), r2(t.reload),
       r2(Math.min(t.respawnT, 999)), r2(t.shake), r2(t.zoom), t.out ? 1 : 0]), w: mode === 'waves' ? [W.n, W.left, W.lives, r2(Math.max(0, W.rest))] : 0,
-    pk: pickups.map(p => p.active ? 1 : 0).join(''), br: barrels.map(b => b.alive ? 1 : 0).join(''),
+    pk: gone(pickups, p => !p.active), br: gone(barrels, b => !b.alive),
   };
 }
 function netSendStart(seed, map, size) {
@@ -2581,8 +2789,9 @@ function netSnap(s, first) {
     if (t !== NET.me) t.zoom = r[21];
   }
   if (Array.isArray(s.w)) [W.n, W.left, W.lives, W.rest] = s.w.map(Number);
-  if (typeof s.pk === 'string') pickups.forEach((p, i) => { const a = s.pk[i] === '1'; if (a !== p.active) { p.active = a; p.mesh.visible = a; } });
-  if (typeof s.br === 'string') barrels.forEach((b, i) => { const a = s.br[i] === '1'; if (a && !b.alive) { b.alive = true; b.mesh.visible = true; } });
+  const off2 = l => new Set(Array.isArray(l) ? l : []), pk = off2(s.pk), br = off2(s.br);
+  pickups.forEach((p, i) => { const a = !pk.has(i); if (a !== p.active) { p.active = a; p.mesh.visible = a; } });
+  barrels.forEach((b, i) => { if (!br.has(i) && !b.alive) { b.alive = true; b.mesh.visible = true; } });
 }
 function netInterp() {
   const S = NET.snaps; if (!S.length) return;
@@ -2619,7 +2828,7 @@ function clientEvent(e) {
       Sfx.shot(p, t); break;
     }
     case 'i': impactFx(String(e[1]), V(e[2], e[3], e[4]), T(e[5])); break;
-    case 't': { const o = trees[e[1]]; if (o) knockTree(o, +e[2] || 0, +e[3] || 0); break; }
+    case 't': { const o = BIG ? treeOf(e[1]) : trees[e[1]]; if (o) knockTree(o, +e[2] || 0, +e[3] || 0); break; }
     case 'b': { const o = barrels[e[1]]; if (o && o.alive) barrelFx(o, T(e[2])); break; }
     case 'd': { const t = T(e[1]); if (t && t === me) hurtFx(t, +e[2] || 0, e[3] == null ? null : { x: +e[3], z: +e[4] }); break; }
     case 'k': { const t = T(e[1]); if (t && t.alive) wreck(t, T(e[2])); break; }
@@ -3146,7 +3355,7 @@ function render() {
     menuCam.lookAt(0, 0, 0); menuCam.userData.fixedFov = 50;
     growGrass([menuCam]); renderView(menuCam, { x: 0, y: 0, w: innerWidth, h: innerHeight });
   } else {
-    growGrass(humans.map(t => t.cam)); humans.forEach((t, i) => { t.cam.userData.tank = t; renderView(t.cam, views[i]); });
+    groundFine = 0; growCells(); growGrass(humans.map(t => t.cam)); humans.forEach((t, i) => { t.cam.userData.tank = t; renderView(t.cam, views[i]); });
     if (humans.length === 3) {
       const on = tanks.filter(t => !t.out), xs = on.map(t => t.pos.x), zs = on.map(t => t.pos.z), mx = BIG ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0, mz = BIG ? (Math.min(...zs) + Math.max(...zs)) / 2 : 0;
       const want = BIG ? clamp(Math.max(Math.max(...xs) - mx, Math.max(...zs) - mz) + 60, 190, MAP) : ARENA + 14; mapExt += (want - mapExt) * (BIG ? .05 : 1);        // big map: the part with the tanks
@@ -3222,4 +3431,4 @@ if (params.has('play')) {
 }
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);
-window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, keyMap, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };
+window.__game = { get tanks() { return tanks; }, get state() { return state; }, get humans() { return humans; }, get shells() { return shells; }, settings, startMatch, launch, showMenu, spawnShell, buildWorld, SIZES, get size() { return [sizeOn, MAP, spawns.length, pickups.length, barrels.length, obstacles.length, lawn.size]; }, get villages() { return villages; }, get roads() { return roads; }, get decks() { return decks; }, get cells() { return cells; }, get world() { return world; }, get perf() { return [drawCalls, triCount]; }, renderer, scene, groundAt, get trees() { return trees; }, get spawns() { return spawns; }, frame, Pads, NET, Mouse, KEYSETS, readInput, Touch, Sfx, padKeys, keyMap, get views() { return views; }, W, KINDS, SKILL, get mode() { return mode; }, get H() { return H; }, get debris() { return debris; }, get paused() { return paused; }, skipCountdown() { countdown = 0; } };

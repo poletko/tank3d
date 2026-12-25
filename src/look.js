@@ -124,8 +124,8 @@ export function groundTextures(th, aniso) {
   return [grass, dirt, rock, sand].map(c => repeatTex(c, aniso));
 }
 // four kinds of ground (vertex attribute aW: grass, dirt, rock, sand) that meet along their own unevenness, not in a soft blur
-export function groundMaterial(tex, bump, waterY, wet = .62) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: 0, bumpMap: bump, bumpScale: 1.6, envMapIntensity: .3 });
+export function groundMaterial(tex, bump, waterY, wet = .62, rain = 0) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97 - rain * .5, metalness: 0, bumpMap: bump, bumpScale: 1.6, envMapIntensity: .3 });
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, { tGrass: { value: tex[0] }, tDirt: { value: tex[1] }, tRock: { value: tex[2] }, tSand: { value: tex[3] }, uWaterY: { value: waterY }, uWet: { value: wet } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aW; varying vec4 vW; varying vec3 vP;')
