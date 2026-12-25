@@ -3103,6 +3103,8 @@ for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (Sf
 resize();
 const params = QS;
 showMenu(); showTab('match'); applySound();
+// music.js needs the sound system above, so it is loaded last and then told what to play
+import('./music.js').then(() => { applySound(); window.tankMusic?.(state === 'menu' ? 'lobby' : 'battle', 1); });
 document.getElementById('build').textContent = BUILD;
 if (params.has('play')) {
   settings.humans = clamp(+params.get('play') || 2, 1, 4);
